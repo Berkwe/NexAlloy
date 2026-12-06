@@ -31,6 +31,7 @@ import io.github.nexalloy.morphe.youtube.shared.PlaybackStartDescriptorToStringF
 import io.github.nexalloy.morphe.youtube.shared.VideoQualityClass
 import io.github.nexalloy.morphe.youtube.video.information.VideoQualitySetterFingerprint
 import io.github.nexalloy.morphe.youtube.video.information.setQualityFieldReference
+import io.github.nexalloy.morphe.youtube.video.videoid.ForegroundVideoIdFingerprint
 import org.luckypray.dexkit.DexKitBridge
 
 internal const val CLIENT_ABR_STATE_CLASS =
@@ -61,42 +62,31 @@ val advancedVideoQualitySettingField = findFieldDirect {
 /**
  * Video quality setting used for a video ID, sent with the SABR requests.
  */
-val getVideoQualitySettingMethod = findMethodDirect {
-    val type = VideoQualitySettingEnumFingerprint().declaredClass!!.descriptor
-    Fingerprint(
-        accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.FINAL),
-        returnType = type,
-        parameters = listOf("Ljava/lang/String;"),
-        filters = listOf(
-            methodCall(definingClass = "Ljava/util/Map;", name = "get"),
-            checkCast(type)
-        )
-    )()
-}
+internal object GetVideoQualitySettingFingerprint : Fingerprint(
+    accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.FINAL),
+    returnType = { VideoQualitySettingEnumFingerprint().declaredClass!!.descriptor },
+    parameters = listOf("Ljava/lang/String;"),
+    filters = listOf(
+        methodCall(definingClass = "Ljava/util/Map;", name = "get"),
+        checkCast(type = { VideoQualitySettingEnumFingerprint().declaredClass!!.descriptor })
+    )
+)
 
 /**
  * Chooses the qualities allowed by the player, when the video starts and again while it plays:
  * the quality last selected in the quality menu, or an automatic quality.
  */
-val getVideoQualityConstraintMethod = findMethodDirect {
-    Fingerprint(
-        accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.FINAL),
-        parameters = listOf("Z", "L", "Ljava/lang/String;", "L"),
-        filters = listOf(
-            methodCall(returnType = LastSelectedVideoQualityConstructorFingerprint().declaredClass!!.descriptor),
-            methodCall(reference = getVideoQualitySettingMethod())
-        )
-    )()
-}
+internal object GetVideoQualityConstraintFingerprint : Fingerprint(
+    accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.FINAL),
+    parameters = listOf("Z", "L", "Ljava/lang/String;", "L"),
+    filters = listOf(
+        methodCall(returnType = { LastSelectedVideoQualityConstructorFingerprint().declaredClass!!.descriptor }),
+        methodCall(reference = { GetVideoQualitySettingFingerprint() })
+    )
+)
 
 val lastSelectedVideoQualityGetter = findMethodDirect {
-    Fingerprint(
-        definingClass = getVideoQualityConstraintMethod().declaredClass!!.descriptor,
-        name = getVideoQualityConstraintMethod().name,
-        filters = listOf(
-            methodCall(returnType = LastSelectedVideoQualityConstructorFingerprint().declaredClass!!.descriptor)
-        )
-    ).instructionMatches.first().instruction.methodRef!!
+    GetVideoQualityConstraintFingerprint.instructionMatches.first().instruction.methodRef!!
 }
 
 val lastSelectedVideoQualityFields = findFieldListDirect {
@@ -118,18 +108,16 @@ val InitialResolutionField = findFieldDirect {
     PlaybackStartParametersToStringFingerprint().findFieldFromToString(FIXED_RESOLUTION_STRING)
 }
 
-val PlaybackStartParametersInit = findMethodDirect {
-    Fingerprint(
-        classFingerprint = PlaybackStartParametersToStringFingerprint,
-        name = "<init>",
-        filters = listOf(
-            fieldAccess(
-                opcode = Opcode.IPUT_OBJECT,
-                reference = InitialResolutionField()
-            )
+internal object PlaybackStartParametersInitFingerprint : Fingerprint(
+    classFingerprint = PlaybackStartParametersToStringFingerprint,
+    name = "<init>",
+    filters = listOf(
+        fieldAccess(
+            opcode = Opcode.IPUT_OBJECT,
+            reference = { InitialResolutionField() }
         )
-    )()
-}
+    )
+)
 
 private object VideoQualityItemOnClickParentFingerprint : Fingerprint(
     returnType = "V",
@@ -188,38 +176,19 @@ val videoQualityMenuViewInflateFingerprint = findMethodListDirect {
     }
 }
 
-val ShowVideoQualityQuickMenuFingerprint = findMethodListDirect {
-    val matcher = Fingerprint(
-        accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.FINAL),
-        returnType = "V",
-        strings = listOf("VIDEO_QUALITIES_QUICK_MENU_BOTTOM_SHEET_FRAGMENT"),
-        filters = listOf(
-            opcode(Opcode.MOVE_RESULT),
-            opcode(
-                opcode = Opcode.IF_NEZ,
-                location = MatchAfterWithin(3)
-            ),
-            methodCall(
-                opcode = Opcode.INVOKE_VIRTUAL,
-                name = "getSupportFragmentManager",
-                location = MatchAfterWithin(3)
-            ),
-            methodCall(
-                opcode = Opcode.INVOKE_VIRTUAL,
-                parameters = listOf("L", "Ljava/lang/String;"),
-                returnType = "V",
-                location = MatchAfterWithin(5)
-            )
-        )
-    ).buildMethodMatcher()
-    findMethod { matcher(matcher) }
-}
-
+/**
+ * Opens the menu with all the qualities (if the parameter is true), or the quick menu.
+ */
 internal object ShortsQualityMenuFingerprint : Fingerprint(
     accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.FINAL),
     parameters = listOf("Z"),
     returnType = "V",
     filters = listOf(
+        fieldAccess( // If the menu has qualities to select.
+            opcode = Opcode.IGET_BOOLEAN,
+            definingClass = "this",
+            type = "Z"
+        ),
         resourceLiteral(
             type = ResourceType.STRING,
             name = "video_quality_unavailable_announcement"
@@ -227,14 +196,110 @@ internal object ShortsQualityMenuFingerprint : Fingerprint(
     )
 )
 
-internal object ShortsQualityConstructorFingerprint : Fingerprint(
+internal val qualityMenuAvailableField = findFieldDirect {
+    ShortsQualityMenuFingerprint.instructionMatches.first().instruction.fieldRef!!
+}
+
+/**
+ * The quality menu of a player, created with the activity that shows it.
+ */
+internal object QualityMenuConstructorFingerprint : Fingerprint(
     classFingerprint = ShortsQualityMenuFingerprint,
     name = "<init>",
     filters = listOf(
+        methodCall(smali = "Ljava/lang/Object;-><init>()V")
+    )
+)
+
+/**
+ * Shows the list of the qualities, the quality menu that has all the qualities.
+ */
+internal object QualityListMenuFingerprint : Fingerprint(
+    accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.FINAL),
+    returnType = "V",
+    filters = listOf(
+        string("VIDEO_QUALITIES_MENU_BOTTOM_SHEET_FRAGMENT")
+    )
+)
+
+/**
+ * Creates the view of the list of the qualities ([QualityListMenuFingerprint]) with the view of its style.
+ */
+internal object QualityListMenuViewFingerprint : Fingerprint(
+    classFingerprint = QualityListMenuFingerprint,
+    returnType = "Landroid/view/View;",
+    parameters = listOf("Landroid/view/LayoutInflater;", "Landroid/view/ViewGroup;", "Landroid/os/Bundle;"),
+    filters = listOf(
+        methodCall(
+            opcode = Opcode.INVOKE_INTERFACE,
+            returnType = "Landroid/view/View;",
+            parameters = listOf("Landroid/view/LayoutInflater;", "Landroid/view/ViewGroup;", "Landroid/os/Bundle;")
+        )
+    )
+)
+
+/** Creates the quality list's renderer for the style supplied by the server. */
+@StrictQuery
+internal object QualityListStyleFingerprint : Fingerprint(
+    accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.FINAL),
+    returnType = "V",
+    parameters = listOf("[L", "I", "Z"),
+    filters = listOf(
+        string("menu_item_video_quality"),
+        fieldAccess(
+            opcode = Opcode.IGET_OBJECT,
+            type = { QualityListMenuFingerprint().declaredClass!!.descriptor },
+        ),
+        fieldAccess(
+            opcode = Opcode.IPUT,
+            definingClass = { QualityListMenuFingerprint().declaredClass!!.descriptor },
+            type = "I",
+        ),
+        opcode(Opcode.IF_NE, location = MatchAfterImmediately()),
+        opcode(Opcode.NEW_INSTANCE, location = MatchAfterImmediately()),
+        methodCall(opcode = Opcode.INVOKE_DIRECT, name = "<init>", location = MatchAfterImmediately()),
+        opcode(Opcode.NEW_INSTANCE, location = MatchAfterWithin(3)),
+        methodCall(opcode = Opcode.INVOKE_DIRECT, name = "<init>", location = MatchAfterImmediately()),
         fieldAccess(
             opcode = Opcode.IPUT_OBJECT,
-            definingClass = "this"
-        )
+            definingClass = { QualityListMenuFingerprint().declaredClass!!.descriptor },
+            location = MatchAfterImmediately(),
+        ),
+    )
+)
+
+internal val qualityListFragmentField = findFieldDirect {
+    QualityListStyleFingerprint.instructionMatches[1].instruction.fieldRef!!
+}
+
+internal val qualityListStyleField = findFieldDirect {
+    QualityListStyleFingerprint.instructionMatches[2].instruction.fieldRef!!
+}
+
+internal val currentQualityListRendererConstructor = findMethodDirect {
+    QualityListStyleFingerprint.instructionMatches[5].instruction.methodRef!!
+}
+
+internal val defaultQualityListRendererConstructor = findMethodDirect {
+    QualityListStyleFingerprint.instructionMatches[7].instruction.methodRef!!
+}
+
+internal val qualityListRendererField = findFieldDirect {
+    QualityListStyleFingerprint.instructionMatches.last().instruction.fieldRef!!
+}
+
+/**
+ * Sets the size of the window of a sheet, such as the list of the qualities ([QualityListMenuFingerprint]),
+ * when the sheet is shown. The class is a superclass of the sheets.
+ */
+internal object SheetWindowLayoutFingerprint : Fingerprint(
+    returnType = "V",
+    parameters = listOf(),
+    filters = listOf(
+        methodCall(smali = "Landroid/app/Dialog;->getWindow()Landroid/view/Window;"),
+        methodCall(smali = "Landroid/content/res/TypedArray;->getDimension(IF)F"),
+        methodCall(smali = "Landroid/view/Window;->setLayout(II)V"),
+        methodCall(smali = "Landroid/view/Window;->setBackgroundDrawable(Landroid/graphics/drawable/Drawable;)V")
     )
 )
 
@@ -332,20 +397,18 @@ internal object AsyncMediaFetchControllerSetVideoFormatsFingerprint : Fingerprin
     )
 )
 
-internal val setVideoQualityResolutionMethod = findMethodDirect {
-    Fingerprint(
-        definingClass = setQualityFieldReference().typeSign,
-        returnType = "V",
-        parameters = listOf("I")
-    )()
-}
+internal object SetVideoQualityResolutionFingerprint : Fingerprint(
+    definingClass = { setQualityFieldReference().typeSign },
+    returnType = "V",
+    parameters = listOf("I")
+)
 
 internal val videoQualityItemSetResolutionMethods = findMethodListDirect {
     Fingerprint(
         name = "onItemClick",
         returnType = "V",
         parameters = listOf("Landroid/widget/AdapterView;", "Landroid/view/View;", "I", "J"),
-        filters = listOf(methodCall(reference = setVideoQualityResolutionMethod()))
+        filters = listOf(methodCall(reference = SetVideoQualityResolutionFingerprint()))
     ).matchAll().map { it.method }
 }
 
@@ -486,21 +549,19 @@ internal object MediaPushMediaSourceDiscardBufferFingerprint : Fingerprint(
 )
 
 
-internal val playbackStartInitialResolutionMethod = findMethodDirect {
-    Fingerprint(
-        returnType = "Ljava/lang/Integer;",
-        parameters = listOf(),
-        filters = listOf(
-            fieldAccess(opcode = Opcode.IGET_OBJECT, reference = InitialResolutionField()),
-            methodCall(smali = "Lj$/util/Optional;->orElse(Ljava/lang/Object;)Ljava/lang/Object;"),
-            checkCast("Ljava/lang/Integer;")
-        )
-    )()
-}
+internal object PlaybackStartInitialResolutionFingerprint : Fingerprint(
+    returnType = "Ljava/lang/Integer;",
+    parameters = listOf(),
+    filters = listOf(
+        fieldAccess(opcode = Opcode.IGET_OBJECT, reference = { InitialResolutionField() }),
+        methodCall(smali = "Lj$/util/Optional;->orElse(Ljava/lang/Object;)Ljava/lang/Object;"),
+        checkCast("Ljava/lang/Integer;")
+    )
+)
 
 context(dexkit: DexKitBridge)
 private fun playerPlaybackStartDescriptorFingerprint() = Fingerprint(
-    definingClass = playbackStartInitialResolutionMethod(dexkit).declaredClass!!.descriptor,
+    definingClass = PlaybackStartInitialResolutionFingerprint().declaredClass!!.descriptor,
     filters = listOf(
         fieldAccess(opcode = Opcode.IGET_OBJECT, definingClass = "this"),
         methodCall(
@@ -542,23 +603,21 @@ internal object CurrentAudioVideoFormatToStringFingerprint : Fingerprint(
     strings = listOf("currentVideoFormat=")
 )
 
-internal val currentVideoFormatConstructor = findMethodDirect {
-    Fingerprint(
-        classFingerprint = CurrentAudioVideoFormatToStringFingerprint,
-        name = "<init>",
-        returnType = "V",
-        filters = listOf(fieldAccess(
-            opcode = Opcode.IPUT_OBJECT,
-            definingClass = "this",
-            type = "[" + VideoQualityClass().descriptor
-        ))
-    )()
-}
+internal object CurrentVideoFormatConstructorFingerprint : Fingerprint(
+    classFingerprint = CurrentAudioVideoFormatToStringFingerprint,
+    name = "<init>",
+    returnType = "V",
+    filters = listOf(fieldAccess(
+        opcode = Opcode.IPUT_OBJECT,
+        definingClass = "this",
+        type = { "[" + VideoQualityClass().descriptor }
+    ))
+)
 
 internal val currentVideoFormatField = findFieldDirect {
     val type = FormatStreamModelToStringFingerprint().declaredClass!!.descriptor
     Fingerprint(
-        definingClass = currentVideoFormatConstructor().declaredClass!!.descriptor,
+        definingClass = CurrentVideoFormatConstructorFingerprint().declaredClass!!.descriptor,
         name = "<init>",
         filters = listOf(fieldAccess(opcode = Opcode.IPUT_OBJECT, type = type))
     ).instructionMatches.first().instruction.fieldRef!!
@@ -597,4 +656,155 @@ internal val mediaSourcePrepareDiscardMethod = findMethodDirect {
             it.methodRef?.paramTypes?.map { p -> p.descriptor } == listOf("J") &&
             it.methodRef?.returnType?.descriptor == "V"
     }.methodRef!!
+}
+
+internal fun getVideoQualitySettingChangedEventFingerprint(
+    videoQualitySettingType: String
+) = Fingerprint(
+    name = "<init>",
+    accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.CONSTRUCTOR),
+    parameters = listOf(videoQualitySettingType, "Z"),
+    filters = listOf(
+        fieldAccess(
+            opcode = Opcode.IPUT_OBJECT,
+            definingClass = "this",
+            type = videoQualitySettingType
+        ),
+        literal(-2)
+    )
+)
+
+internal fun getQualityMenuSelectedQualityFingerprint(
+    videoQualityEventType: String,
+    videoQualitySettingType: String
+) = Fingerprint(
+    filters = listOf(
+        methodCall(smali = "Lj$/util/Optional;->orElse(Ljava/lang/Object;)Ljava/lang/Object;"),
+        fieldAccess( // Resolution of the quality event.
+            opcode = Opcode.IGET,
+            definingClass = videoQualityEventType,
+            type = "I",
+            location = MatchAfterWithin(8)
+        ),
+        methodCall(
+            definingClass = "Lj$/util/stream/Stream;",
+            name = "filter",
+            location = MatchAfterWithin(8)
+        ),
+        methodCall(
+            smali = "Lj$/util/Optional;->orElse(Ljava/lang/Object;)Ljava/lang/Object;",
+            location = MatchAfterWithin(5)
+        ),
+        fieldAccess( // Video quality setting of the quality event.
+            opcode = Opcode.IGET_OBJECT,
+            definingClass = videoQualityEventType,
+            type = videoQualitySettingType
+        )
+    )
+)
+
+internal fun getVideoQualityConstraintEqualsFingerprint(constraintType: String) = object : Fingerprint(
+    definingClass = constraintType,
+    name = "equals",
+    filters = listOf(
+        fieldAccess( // Quality range.
+            opcode = Opcode.IGET_OBJECT,
+            definingClass = "this"
+        )
+    )
+) {}
+
+internal object VideoQualityRangeConstructorFingerprint : Fingerprint(
+    definingClass = { qualityConstraintRangeField().type.descriptor },
+    name = "<init>",
+    parameters = listOf("I", "I", "I", "L"),
+    filters = listOf(
+        fieldAccess( // Highest quality.
+            opcode = Opcode.IPUT,
+            definingClass = "this",
+            type = "I"
+        ),
+        fieldAccess( // Lowest quality.
+            opcode = Opcode.IPUT,
+            definingClass = "this",
+            type = "I",
+            location = MatchAfterImmediately()
+        ),
+        fieldAccess( // Mode.
+            opcode = Opcode.IPUT,
+            definingClass = "this",
+            type = "I",
+            location = MatchAfterImmediately()
+        ),
+        fieldAccess( // Formats.
+            opcode = Opcode.IPUT_OBJECT,
+            definingClass = "this",
+            location = MatchAfterImmediately()
+        )
+    )
+)
+
+internal fun getVideoQualityConstraintConstructorFingerprint(
+    constraintType: String,
+    rangeType: String
+) = object : Fingerprint(
+    definingClass = constraintType,
+    name = "<init>",
+    parameters = listOf(rangeType, rangeType, "Z", "Ljava/lang/String;", "I", "I", "J", "I", "I", "L"),
+    filters = listOf(
+        fieldAccess(
+            opcode = Opcode.IPUT_WIDE,
+            definingClass = "this",
+            type = "J"
+        ),
+        fieldAccess( // Last field.
+            opcode = Opcode.IPUT_OBJECT,
+            definingClass = "this"
+        )
+    )
+) {}
+
+internal object FixedVideoQualityConstraintFingerprint : Fingerprint(
+    definingClass = { GetVideoQualityConstraintFingerprint().returnType!!.descriptor },
+    returnType = { GetVideoQualityConstraintFingerprint().returnType!!.descriptor },
+    parameters = { listOf("I") }
+)
+
+internal val qualityConstraintRangeField = findFieldDirect {
+    getVideoQualityConstraintEqualsFingerprint(GetVideoQualityConstraintFingerprint().returnType!!.descriptor)
+        .instructionMatches.first().instruction.fieldRef!!
+}
+internal val qualityRangeFields = findFieldListDirect {
+    VideoQualityRangeConstructorFingerprint.instructionMatches.map { it.instruction.fieldRef!! }
+}
+internal val qualityConstraintLastField = findFieldDirect {
+    getVideoQualityConstraintConstructorFingerprint(
+        GetVideoQualityConstraintFingerprint().returnType!!.descriptor, qualityConstraintRangeField().type.descriptor
+    ).instructionMatches.last().instruction.fieldRef!!
+}
+internal val sabrFormatSelectionMethod = findMethodDirect {
+    val constraint = GetVideoQualityConstraintFingerprint().returnType!!.descriptor
+    Fingerprint(
+        accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.STATIC),
+        filters = listOf(methodCall(definingClass = constraint, returnType = "Z", parameters = listOf("I")))
+    ).matchAll().map { it.method }.filter { method ->
+        val types = method.paramTypes.map { it.descriptor }
+        val index = types.indexOf("Lcom/google/android/apps/youtube/proto/streaming/SelectableFormatsOuterClass\$SelectableFormats;")
+        types.firstOrNull() == constraint && index >= 2 &&
+                types.getOrNull(index - 2) == "Ljava/util/List;" &&
+                types.getOrNull(index - 1) == "Ljava/util/List;" &&
+                types.getOrNull(index + 1) == "Lcom/google/android/apps/youtube/proto/streaming/MediaCapabilitiesOuterClass\$MediaCapabilities;"
+    }.single()
+}
+internal val playingVideoCpnField = findFieldDirect {
+    val method = ForegroundVideoIdFingerprint()
+    Fingerprint(
+        definingClass = method.declaredClass!!.descriptor,
+        name = method.name,
+        parameters = method.paramTypes.map { it.descriptor },
+        filters = listOf(
+            fieldAccess(opcode = Opcode.IGET_OBJECT, definingClass = method.paramTypes.first().descriptor, type = "Ljava/lang/String;"),
+            fieldAccess(opcode = Opcode.IPUT_OBJECT, definingClass = "this", type = "Ljava/lang/String;", location = MatchAfterImmediately())
+        )
+    ).instructionMatches.last().instruction.fieldRef!!
 }
