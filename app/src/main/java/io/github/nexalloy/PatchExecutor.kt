@@ -206,12 +206,11 @@ class PatchExecutor(
     @Suppress("UNCHECKED_CAST")
     private fun loadCacheIfValid() {
         // cache by host update time + module version
-        // also no cache if is DEBUG
         val packageInfo = appContext.packageManager.getPackageInfo(appContext.packageName, 0)
 
         val id = "${packageInfo.lastUpdateTime}-$moduleRel"
         val cachedId = cache.getString("id", null)
-        val isCached = cachedId.equals(id) && !DEBUG
+        val isCached = cachedId == id
 
         Logger.printInfo { "cache ID : $id" }
         Logger.printInfo { "cached ID: ${cachedId ?: ""}" }
