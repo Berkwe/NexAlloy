@@ -82,6 +82,10 @@ class MainHook : XposedModule() {
 context(xposed: XposedInterface)
 fun inContext(lpparam: PackageReadyParam, f: (Application) -> Unit) {
     val appClazz = XposedHelpers.findClass(lpparam.applicationInfo.className, lpparam.classLoader)
+    val modulePrefs = runCatching { xposed.getRemotePreferences("prefs") }.getOrNull()
+    Utils::class.java.getDeclaredMethod("showToast", String::class.java, Int::class.javaPrimitiveType!!).hookMethod {
+        before { if (modulePrefs?.getBoolean("mute_nexalloy_toasts", false) == true) it.result = null }
+    }
     appClazz.getMethod("onCreate").hookMethod {
         before {
             val app = it.thisObject as Application

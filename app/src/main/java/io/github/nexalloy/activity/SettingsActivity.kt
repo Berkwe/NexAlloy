@@ -129,6 +129,7 @@ class SettingsActivity : ComponentActivity(), SettingApplication.ServiceStateLis
     private var mService by mutableStateOf<XposedService?>(null)
     private var moduleStatus by mutableStateOf(ModuleStatus.Checking)
     private var enabledScope by mutableStateOf<Set<String>?>(null)
+    private var muteToasts by mutableStateOf(false)
     private var disableAutoCheck by mutableStateOf(false)
     private var checkBetaUpdates by mutableStateOf(false)
     private var hideLauncherIcon by mutableStateOf(false)
@@ -178,6 +179,8 @@ class SettingsActivity : ComponentActivity(), SettingApplication.ServiceStateLis
                     refreshTick = refreshTick,
                     hideLauncherIcon = hideLauncherIcon,
                     disableAutoCheck = disableAutoCheck,
+                    muteToasts = muteToasts,
+                    onToggleMuteToasts = { toggleModulePref("mute_nexalloy_toasts", !muteToasts) },
                     checkBetaUpdates = checkBetaUpdates,
                     onToggleHideIcon = ::toggleLauncherIcon,
                     onToggleDisableAutoCheck = { toggleModulePref("disable_auto_check_update", !disableAutoCheck) },
@@ -253,6 +256,7 @@ class SettingsActivity : ComponentActivity(), SettingApplication.ServiceStateLis
         val activated = runCatching {
             val prefs = service.getRemotePreferences("prefs")
             service.apiVersion
+            muteToasts = prefs.getBoolean("mute_nexalloy_toasts", false)
             disableAutoCheck = prefs.getBoolean("disable_auto_check_update", false)
             checkBetaUpdates = prefs.getBoolean(CHECK_BETA_UPDATES, false)
             enabledScope = runCatching { service.scope.toSet() }.getOrNull()
@@ -293,6 +297,7 @@ class SettingsActivity : ComponentActivity(), SettingApplication.ServiceStateLis
         val prefs = mService?.let { runCatching { it.getRemotePreferences("prefs") }.getOrNull() } ?: return
         prefs.edit().putBoolean(key, newValue).apply()
         if (key == CHECK_BETA_UPDATES) checkBetaUpdates = newValue
+        else if (key == "mute_nexalloy_toasts") muteToasts = newValue
         else disableAutoCheck = newValue
     }
 
@@ -319,6 +324,8 @@ private fun SettingsHomeScreen(
     refreshTick: Int,
     hideLauncherIcon: Boolean,
     disableAutoCheck: Boolean,
+    muteToasts: Boolean,
+    onToggleMuteToasts: () -> Unit,
     checkBetaUpdates: Boolean,
     onToggleHideIcon: () -> Unit,
     onToggleDisableAutoCheck: () -> Unit,
@@ -398,6 +405,12 @@ private fun SettingsHomeScreen(
                                 },
                             )
                             if (moduleActivated) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.mute_nexalloy_toasts)) },
+                                    modifier = Modifier.semantics { role = Role.Checkbox; toggleableState = ToggleableState(muteToasts) },
+                                    trailingIcon = { Checkbox(checked = muteToasts, onCheckedChange = null) },
+                                    onClick = { onToggleMuteToasts(); menuExpanded = false },
+                                )
                                 DropdownMenuItem(
                                     text = { Text(stringResource(R.string.disable_auto_check_update_title)) },
                                     modifier = Modifier.semantics { role = Role.Checkbox; toggleableState = ToggleableState(disableAutoCheck) },

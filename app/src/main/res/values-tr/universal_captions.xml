@@ -2,4 +2,5 @@
 <resources>
     <string name="nexalloy_universal_captions_title">Evrensel altyazılar</string>
     <string name="nexalloy_universal_captions_summary">Yerel otomatik çeviri menüsüne ek diller ekler. Kullanılabilirlik videoya ve YouTube desteğine bağlıdır.</string>
+    <string name="mute_nexalloy_toasts">NexAlloy toast bildirimlerini kapat</string>
 </resources>
