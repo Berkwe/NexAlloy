@@ -53,7 +53,9 @@ internal class UpdateDownload(private val activity: Activity) {
             button.setText(R.string.update_retry_download)
             button.isEnabled = true
             button.alpha = 1f
-            Toast.makeText(activity, message, Toast.LENGTH_LONG).show()
+            if (!SettingApplication.areToastsMuted()) {
+                Toast.makeText(activity, message, Toast.LENGTH_LONG).show()
+            }
         }
 
         fun startUpdate() {

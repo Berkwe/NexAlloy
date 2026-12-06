@@ -9,6 +9,10 @@ import kotlin.concurrent.Volatile
 class SettingApplication : Application(), XposedServiceHelper.OnServiceListener {
 
     companion object {
+        fun areToastsMuted(): Boolean = runCatching {
+            mService?.getRemotePreferences("prefs")?.getBoolean("mute_nexalloy_toasts", false) == true
+        }.getOrDefault(false)
+
         @Volatile
         var mService: XposedService? = null
             private set

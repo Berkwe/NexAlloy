@@ -118,7 +118,9 @@ class UpdateInstallActivity : Activity() {
     }
 
     private fun showFailure() {
-        Toast.makeText(this, R.string.update_install_failed, Toast.LENGTH_LONG).show()
+        if (!SettingApplication.areToastsMuted()) {
+            Toast.makeText(this, R.string.update_install_failed, Toast.LENGTH_LONG).show()
+        }
         finish()
     }
 
