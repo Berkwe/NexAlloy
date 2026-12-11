@@ -3,7 +3,7 @@ name: Development APK
 on:
   workflow_dispatch:
   push:
-    branches: ['feat/morphe-patch-sync', 'feat/upstream-sync-toast']
+    branches: ['feat/morphe-patch-sync', 'feat/upstream-sync-toast', 'feat/dec12-morphe-sync']
 
 permissions:
   contents: read
