@@ -31,12 +31,21 @@ jobs:
       run: chmod +x gradlew
 
     - name: Write key
+      env:
+        KEYSTORE: ${{ secrets.KEYSTORE }}
+        KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        KEYSTORE_ALIAS: ${{ secrets.KEYSTORE_ALIAS }}
+        KEYSTORE_ALIAS_PASSWORD: ${{ secrets.KEYSTORE_ALIAS_PASSWORD }}
       run: |
-        echo KEYSTORE_PASSWORD=${{ secrets.KEYSTORE_PASSWORD }} > signing.properties
-        echo KEYSTORE_ALIAS=${{ secrets.KEYSTORE_ALIAS }} >> signing.properties
-        echo KEYSTORE_ALIAS_PASSWORD='${{ secrets.KEYSTORE_ALIAS_PASSWORD }}' >> signing.properties
-        echo KEYSTORE_FILE=../key.jks >> signing.properties
-        echo ${{ secrets.KEYSTORE }} | base64 --decode > key.jks
+        if [ -n "$KEYSTORE" ]; then
+          echo "KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD" > signing.properties
+          echo "KEYSTORE_ALIAS=$KEYSTORE_ALIAS" >> signing.properties
+          echo "KEYSTORE_ALIAS_PASSWORD=$KEYSTORE_ALIAS_PASSWORD" >> signing.properties
+          echo "KEYSTORE_FILE=../key.jks" >> signing.properties
+          echo "$KEYSTORE" | base64 --decode > key.jks
+        else
+          echo "No KEYSTORE secret configured; building unsigned release APK."
+        fi
 
     - name: Build Debug
       run: ./gradlew assembleDebug
@@ -60,6 +69,10 @@ jobs:
 
     - name: Update AutoBuild Release
       run: |
+        if [ ! -f app/build/outputs/apk/release/app-release.apk ] || ! gh release view autobuild >/dev/null 2>&1; then
+          echo "Skipping AutoBuild release update (no signed release APK or autobuild release)."
+          exit 0
+        fi
         LATEST_REL=$(gh release view --json tagName -q .tagName)
         GIT_DESCRIBE=$(git rev-parse --short HEAD)
         BUILD_TIME=$(TZ=UTC date --iso-8601=seconds)
