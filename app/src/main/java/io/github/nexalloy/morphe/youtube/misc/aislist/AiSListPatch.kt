@@ -1,7 +1,6 @@
 package io.github.nexalloy.morphe.youtube.misc.aislist
 
 import app.morphe.extension.shared.settings.preference.AiSListAttributionPreference
-import app.morphe.extension.shared.settings.preference.BulletPointPreference
 import app.morphe.extension.youtube.patches.components.AiSListFilter
 import app.morphe.extension.youtube.patches.utils.AiSListSubmitDialog
 import app.morphe.extension.youtube.settings.preference.AiSListStatsPreferenceCategory
@@ -14,7 +13,9 @@ import io.github.nexalloy.morphe.shared.misc.settings.preference.PreferenceScree
 import io.github.nexalloy.morphe.shared.misc.settings.preference.PreferenceScreenPreference.Sorting
 import io.github.nexalloy.morphe.shared.misc.settings.preference.SwitchPreference
 import io.github.nexalloy.morphe.shared.misc.settings.preference.TextPreference
+import io.github.nexalloy.morphe.shared.misc.settings.preference.bulletPointPreference
 import io.github.nexalloy.morphe.shared.misc.settings.preference.screenInfoPreferenceCategory
+import io.github.nexalloy.morphe.shared.misc.settings.preference.switchesDialogPreference
 import io.github.nexalloy.morphe.youtube.layout.flyout.flyoutPatch
 import io.github.nexalloy.morphe.youtube.misc.litho.filter.LithoFilter
 import io.github.nexalloy.morphe.youtube.misc.navigation.NavigationBarHook
@@ -34,9 +35,8 @@ val aiSListPatch = patch(
             key = "morphe_hide_aislist_screen",
             sorting = Sorting.UNSORTED,
             preferences = setOf(
-                PreferenceCategory(
+                switchesDialogPreference(
                     key = "morphe_hide_aislist_blocklist_category",
-                    sorting = Sorting.UNSORTED,
                     preferences = setOf(
                         SwitchPreference(
                             key = "morphe_hide_aislist_blocklist_home",
@@ -49,9 +49,8 @@ val aiSListPatch = patch(
 
                     )
                 ),
-                PreferenceCategory(
+                switchesDialogPreference(
                     key = "morphe_hide_aislist_warnlist_category",
-                    sorting = Sorting.UNSORTED,
                     preferences = setOf(
                         SwitchPreference(
                             key = "morphe_hide_aislist_warnlist_home",
@@ -84,11 +83,7 @@ val aiSListPatch = patch(
                 screenInfoPreferenceCategory(
                     key = "morphe_hide_aislist_about_category",
                     preferences = setOf(
-                        NonInteractivePreference(
-                            key = "morphe_hide_aislist_about",
-                            titleKey = null,
-                            tag = BulletPointPreference::class.java
-                        ),
+                        bulletPointPreference("morphe_hide_aislist_about"),
                         NonInteractivePreference(
                             key = "morphe_hide_aislist_attribution",
                             titleKey = null,

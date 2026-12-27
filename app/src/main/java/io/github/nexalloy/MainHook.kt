@@ -4,7 +4,6 @@ import android.app.Application
 import app.morphe.extension.shared.Utils
 import de.robv.android.xposed.XposedBridge
 import de.robv.android.xposed.XposedHelpers
-import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface
 import io.github.libxposed.api.XposedModuleInterface.PackageReadyParam
@@ -19,7 +18,7 @@ class MainHook : XposedModule() {
     var targetPackageName: String? = null
 
     fun shouldHook(packageName: String): Boolean {
-        if (!patchesByPackage.containsKey(packageName)) return false
+        if (!appPatchesByPackage.containsKey(packageName)) return false
         if (targetPackageName == null) targetPackageName = packageName
         return targetPackageName == packageName
     }
@@ -35,6 +34,7 @@ class MainHook : XposedModule() {
         }
         if (!shouldHook(param.packageName)) return
         this.param = param
+        val patchInfo = appPatchesByPackage.getValue(param.packageName)
 
         val patchesReleaseVersion = if (param.packageName == "com.twitter.android") {
             BuildConfig.PIKO_PATCH_VERSION
@@ -44,11 +44,16 @@ class MainHook : XposedModule() {
         Utils::class.java.getDeclaredMethod("getPatchesReleaseVersion").hookMethod {
             before { it.result = patchesReleaseVersion }
         }
+        val modulePrefs = runCatching { getRemotePreferences("prefs") }.getOrNull()
+        Utils::class.java.getDeclaredMethod("showToast", String::class.java, Int::class.javaPrimitiveType!!).hookMethod {
+            before { if (modulePrefs?.getBoolean("mute_nexalloy_toasts", false) == true) it.result = null }
+        }
 
         inContext(param) { app ->
             this.app = app
             if (isReVancedPatched(param)) {
                 Utils.showToastLong("NexAlloy module does not work with patched app")
+                hookAutomaticUpdateCheck()
                 return@inContext
             }
 
@@ -60,8 +65,29 @@ class MainHook : XposedModule() {
                 }
             }
 
-            val patches = patchesByPackage[param.packageName] ?: return@inContext
-            PatchExecutor(app, param, this).applyPatches(patches)
+            val supportedVersion = patchInfo.supportedVersion
+            val patchResult = runCatching { PatchExecutor(app, param, this).applyPatches(patchInfo) }
+                .onFailure { error ->
+                    if (supportedVersion == null ||
+                        (error !is Exception && error !is LinkageError)
+                    ) throw error
+                    XposedBridge.log(error)
+                }
+            val failedPatchNames = patchResult.getOrDefault(emptyList())
+            if (supportedVersion != null && (patchResult.isFailure || failedPatchNames.isNotEmpty()) &&
+                app.schedulePatchFailureDialog(patchInfo.appName, supportedVersion, failedPatchNames)
+            ) {
+                return@inContext
+            }
+            hookAutomaticUpdateCheck()
+        }
+    }
+
+    private fun hookAutomaticUpdateCheck() {
+        if (!modulePath.startsWith("/data/app/")) return
+        val prefs = getRemotePreferences("prefs")
+        if (!prefs.getBoolean("disable_auto_check_update", false)) {
+            UpdateChecker { prefs.getBoolean(CHECK_BETA_UPDATES, false) }.hookNewActivity()
         }
     }
 
@@ -79,24 +105,13 @@ class MainHook : XposedModule() {
 
 }
 
-context(xposed: XposedInterface)
-fun inContext(lpparam: PackageReadyParam, f: (Application) -> Unit) {
+private fun inContext(lpparam: PackageReadyParam, onApplicationCreate: (Application) -> Unit) {
     val appClazz = XposedHelpers.findClass(lpparam.applicationInfo.className, lpparam.classLoader)
-    val modulePrefs = runCatching { xposed.getRemotePreferences("prefs") }.getOrNull()
-    Utils::class.java.getDeclaredMethod("showToast", String::class.java, Int::class.javaPrimitiveType!!).hookMethod {
-        before { if (modulePrefs?.getBoolean("mute_nexalloy_toasts", false) == true) it.result = null }
-    }
     appClazz.getMethod("onCreate").hookMethod {
         before {
             val app = it.thisObject as Application
             Utils.setContext(app)
-            f(app)
-            if (modulePath.startsWith("/data/app/")) {
-                val prefs = xposed.getRemotePreferences("prefs")
-                if (!prefs.getBoolean("disable_auto_check_update", false)) {
-                    UpdateChecker { prefs.getBoolean(CHECK_BETA_UPDATES, false) }.hookNewActivity()
-                }
-            }
+            onApplicationCreate(app)
         }
     }
 }

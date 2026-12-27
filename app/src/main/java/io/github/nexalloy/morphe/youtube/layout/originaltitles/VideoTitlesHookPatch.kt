@@ -2,8 +2,10 @@ package io.github.nexalloy.morphe.youtube.layout.originaltitles
 
 import android.media.MediaMetadata
 import android.media.session.MediaSession
+import android.text.Layout
 import android.view.View
 import android.widget.TextView
+import app.morphe.extension.shared.patches.RenderNextRelayoutPatch
 import app.morphe.extension.youtube.patches.originaltitles.RestoreOriginalTitlesPatch
 import io.github.nexalloy.PatchExecutor
 import io.github.nexalloy.morphe.ResourceType
@@ -13,6 +15,12 @@ import io.github.nexalloy.morphe.shared.misc.litho.relayout.lithoRelayoutPatch
 import io.github.nexalloy.morphe.shared.misc.proto.hookElement
 import io.github.nexalloy.morphe.shared.misc.textcomponent.hookLithoSpannableString
 import io.github.nexalloy.morphe.shared.misc.textcomponent.lithoSpannableStringPatch
+import io.github.nexalloy.morphe.youtube.misc.litho.rendernext.TextPaintUnitSetLayoutFingerprint
+import io.github.nexalloy.morphe.youtube.misc.litho.rendernext.hookRenderNextSpannableString
+import io.github.nexalloy.morphe.youtube.misc.litho.rendernext.renderNextHookPatch
+import io.github.nexalloy.morphe.youtube.misc.litho.rendernext.textPaintUnitDraw
+import io.github.nexalloy.morphe.youtube.misc.playservice.VersionCheck
+import io.github.nexalloy.morphe.youtube.misc.playservice.is_21_13_or_greater
 import io.github.nexalloy.morphe.youtube.misc.proto.elementProtoParserHookPatch
 import io.github.nexalloy.morphe.youtube.video.videoid.VideoId
 import io.github.nexalloy.morphe.youtube.video.videoid.hookBackgroundPlayVideoId
@@ -24,9 +32,11 @@ internal val videoTitlesHookPatch = patch(
     description = "Hooks the video titles, video descriptions and channel descriptions."
 ) {
     dependsOn(
+        VersionCheck,
         elementProtoParserHookPatch,
         lithoSpannableStringPatch,
         lithoRelayoutPatch,
+        renderNextHookPatch,
         VideoId
     )
 
@@ -36,6 +46,24 @@ internal val videoTitlesHookPatch = patch(
     // fetched are shown as loading, and the Litho views are laid out again when fetched.
     hookElement(RestoreOriginalTitlesPatch::restoreOriginalTitle)
     hookLithoSpannableString(RestoreOriginalTitlesPatch::onLithoTextLoaded)
+    hookRenderNextSpannableString(RestoreOriginalTitlesPatch::onLithoTextLoaded)
+
+    // RenderNext sizes a title that is loading for the loading text, which is drawn as a placeholder
+    // until the title is found. The text hook of RenderNext is used from 21.13.
+    if (is_21_13_or_greater) {
+        TextPaintUnitSetLayoutFingerprint.hookMethod {
+            before {
+                // The layout is the last parameter.
+                it.args[it.args.lastIndex] = RenderNextRelayoutPatch.onRenderNextTextLayoutSet(it.args.last() as Layout?)
+            }
+        }
+
+        // An element can be laid out before it's shown, and its title fetched meanwhile,
+        // so a placeholder is checked again when it's drawn.
+        ::textPaintUnitDraw.hookMethod {
+            before { RenderNextRelayoutPatch.onRenderNextTextDrawn(it.thisObject) }
+        }
+    }
 
     // The original description is fetched when the video is opened,
     // and replaced when the description panel is opened.
@@ -53,23 +81,7 @@ internal val videoTitlesHookPatch = patch(
     })
 
     // The playlist panel on the watch page does not use Litho.
-    val titleFields = ::playlistPanelTitleFields.fieldList
-    val videoIdFields = ::playlistPanelVideoIdFields.fieldList
-    ::playlistPanelVideoBindMethods.dexMethodList.forEach { method ->
-        val holderClass = method.toMethod().declaringClass
-        val titleField = titleFields.single { it.declaringClass == holderClass }
-        // Video id is stored in a field of the view holder.
-        val videoIdField = videoIdFields.single { it.declaringClass == holderClass }
-        method.hookMethod {
-            after {
-                if (it.hasThrowable()) return@after
-                RestoreOriginalTitlesPatch.restoreOriginalTitle(
-                    titleField.get(it.thisObject) as? TextView,
-                    videoIdField.get(it.thisObject) as? String
-                )
-            }
-        }
-    }
+    hookPlaylistPanelVideoTitle(RestoreOriginalTitlesPatch::restoreOriginalTitle)
 
     val findViewById = View::class.java.getMethod("findViewById", Int::class.javaPrimitiveType)
 
@@ -108,7 +120,7 @@ internal val videoTitlesHookPatch = patch(
     LoadingVideoInformationBindFingerprint.hookMethod(scopedHook(findViewById) {
         after {
             if (innerDepth == 0 && it.args[0] == loadingTitleId) {
-                RestoreOriginalTitlesPatch.restoreKnownTitles(it.result as? TextView)
+                RestoreOriginalTitlesPatch.restoreLoadingVideoTitle(it.result as? TextView)
             }
         }
     })
@@ -143,6 +155,27 @@ internal val videoTitlesHookPatch = patch(
                 }
             }
         })
+    }
+}
+
+/** Calls the extension after the title of a video of the playlist panel is set. */
+internal fun PatchExecutor.hookPlaylistPanelVideoTitle(callback: (TextView?, String?) -> Unit) {
+    val titleFields = ::playlistPanelTitleFields.fieldList
+    val videoIdFields = ::playlistPanelVideoIdFields.fieldList
+    ::playlistPanelVideoBindMethods.dexMethodList.forEach { method ->
+        val holderClass = method.toMethod().declaringClass
+        val titleField = titleFields.single { it.declaringClass == holderClass }
+        // Video id is stored in a field of the view holder.
+        val videoIdField = videoIdFields.single { it.declaringClass == holderClass }
+        method.hookMethod {
+            after {
+                if (it.hasThrowable()) return@after
+                callback(
+                    titleField.get(it.thisObject) as? TextView,
+                    videoIdField.get(it.thisObject) as? String
+                )
+            }
+        }
     }
 }
 

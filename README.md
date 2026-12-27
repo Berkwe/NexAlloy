@@ -21,9 +21,7 @@
 ## Downloads
 
 - **Release build**: [Download](https://github.com/NexAlloy/NexAlloy/releases/latest)
-- **Nightly build**: [Download](https://github.com/NexAlloy/NexAlloy/releases/tag/autobuild)
-
-<sub>If you've joined the YouTube beta program, please try the nightly build before reporting an issue.</sub>
+- **Nightly build** includes the latest fixes and code with limited testing. [Download](https://github.com/NexAlloy/NexAlloy/releases/tag/autobuild)
 
 > [!TIP]
 > **Volunteers wanted:** Help test [nightly builds](https://nightly.link/NexAlloy/NexAlloy/workflows/android/main)
@@ -70,6 +68,8 @@
 ### YouTube Music
 - Remove music video ads
 - Remove background playback restrictions
+- Downloads
+- Smart downloads
 - Hide upgrade button
 - Hide 'Get Music Premium' label
 - Enable exclusive audio playback
@@ -99,8 +99,6 @@
 - Enable Peak membership
 
 ### X
-
-Latest supported version is `12.48.1-prod.01`.
 
 - Filter promoted posts and modules
 - Hide Who to follow recommendations

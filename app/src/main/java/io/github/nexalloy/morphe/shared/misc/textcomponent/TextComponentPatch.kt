@@ -23,17 +23,23 @@ val textComponentPatch = patch(
             if (innerDepth != 0) return@before
             val spanned = it.args[0] as? CharSequence ?: return@before
             // TODO EmojiCompat.process(spanned)
-            hooks.forEach { it(ConversionContext(outerParam.args[0]), spanned) }
+            val context = ConversionContext(outerParam.args[0])
+            it.args[0] = hooks.fold(spanned) { text, hook -> hook(context, text) }
         }
     })
 }
 
-private val hooks = mutableListOf<(ContextInterface, CharSequence) -> Unit>()
-internal fun hookSpannableString(
-    hook: (ContextInterface, CharSequence) -> Unit,
-//    overrideSpan: Boolean = false
-) {
-    hooks.add { a, b -> hook(a, b) }
+private val hooks = mutableListOf<(ContextInterface, CharSequence) -> CharSequence>()
+
+internal fun hookSpannableString(hook: (ContextInterface, CharSequence) -> Unit) {
+    hooks.add { context, text ->
+        hook(context, text)
+        text
+    }
+}
+
+internal fun hookSpannableStringResult(hook: (ContextInterface, CharSequence) -> CharSequence) {
+    hooks.add(hook)
 }
 
 /**
@@ -91,6 +97,8 @@ private val lithoHooks = mutableListOf<(ContextInterface, CharSequence) -> CharS
 private fun transformLithoText(context: ContextInterface, original: CharSequence) =
     lithoHooks.fold(original) { text, hook -> hook(context, text) }
 
+// RenderNext does not build its texts here: a patch that also changes the texts of RenderNext
+// calls hookRenderNextSpannableString() too, and handles the context of a whole element it gives.
 internal fun hookLithoSpannableString(hook: (ContextInterface, CharSequence) -> CharSequence) {
     lithoHooks.add(hook)
 }

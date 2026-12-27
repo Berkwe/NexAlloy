@@ -3,24 +3,25 @@ package io.github.nexalloy.morphe.youtube.layout.sponsorblock
 import android.graphics.Canvas
 import android.graphics.Rect
 import android.os.Build
+import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
 import app.morphe.extension.shared.ResourceUtils
 import app.morphe.extension.shared.sponsorblock.objects.SegmentCategoryPreference
 import app.morphe.extension.shared.sponsorblock.ui.SponsorBlockAboutPreference
 import app.morphe.extension.youtube.settings.preference.ChannelWhitelistPreference
+import app.morphe.extension.youtube.sponsorblock.SponsorBlockUtils
 import app.morphe.extension.youtube.sponsorblock.YouTubeSponsorBlockConfig
 import app.morphe.extension.youtube.sponsorblock.preferences.SponsorBlockApiUrlPreference
-import app.morphe.extension.youtube.sponsorblock.preferences.SponsorBlockCreateSegmentSwitchPreference
 import app.morphe.extension.youtube.sponsorblock.preferences.SponsorBlockGuidelinesPreference
 import app.morphe.extension.youtube.sponsorblock.preferences.SponsorBlockImportExportPreference
+import app.morphe.extension.youtube.sponsorblock.preferences.SponsorBlockPlayerButtonSwitchPreference
 import app.morphe.extension.youtube.sponsorblock.preferences.SponsorBlockPrivateUserIdPreference
 import app.morphe.extension.youtube.sponsorblock.preferences.SponsorBlockSegmentStepPreference
-import app.morphe.extension.youtube.sponsorblock.ui.CreateSegmentButton
+import app.morphe.extension.youtube.sponsorblock.ui.SponsorBlockButton
 import app.morphe.extension.youtube.sponsorblock.ui.SponsorBlockStatsPreferenceCategory
 import app.morphe.extension.youtube.sponsorblock.ui.SponsorBlockViewController
-import app.morphe.extension.youtube.sponsorblock.ui.VotingButton
-import io.github.nexalloy.R
+import app.morphe.extension.youtube.videoplayer.PlayerButton
 import io.github.nexalloy.morphe.shared.misc.settings.preference.BasePreference
 import io.github.nexalloy.morphe.shared.misc.settings.preference.InputType
 import io.github.nexalloy.morphe.shared.misc.settings.preference.ListPreference
@@ -31,25 +32,24 @@ import io.github.nexalloy.morphe.shared.misc.settings.preference.SwitchPreferenc
 import io.github.nexalloy.morphe.shared.misc.settings.preference.TextPreference
 import io.github.nexalloy.morphe.shared.misc.settings.preference.screenInfoPreferenceCategory
 import io.github.nexalloy.morphe.youtube.interaction.downloads.OfflineVideoEndpointFingerprint
-import io.github.nexalloy.morphe.youtube.misc.playercontrols.ControlInitializer
-import io.github.nexalloy.morphe.youtube.misc.playercontrols.LegacyPlayerControls
-import io.github.nexalloy.morphe.youtube.misc.playercontrols.addTopControl
+import io.github.nexalloy.morphe.youtube.misc.playercontrols.addPlayerTopButton
 import io.github.nexalloy.morphe.youtube.misc.playercontrols.disableNewPlayerControlsFeatureFlag
-import io.github.nexalloy.morphe.youtube.misc.playercontrols.initializeTopControl
+import io.github.nexalloy.morphe.youtube.misc.playercontrols.playerTopButtonsPatch
 import io.github.nexalloy.morphe.youtube.misc.playertype.PlayerTypeHook
 import io.github.nexalloy.morphe.youtube.misc.playservice.VersionCheck
 import io.github.nexalloy.morphe.youtube.misc.playservice.is_21_36_or_greater
 import io.github.nexalloy.morphe.youtube.misc.settings.PreferenceScreen
+import io.github.nexalloy.morphe.youtube.video.information.SeekFingerprint
 import io.github.nexalloy.morphe.youtube.video.information.VideoInformationPatch
 import io.github.nexalloy.morphe.youtube.video.information.onCreateHook
 import io.github.nexalloy.morphe.youtube.video.information.videoTimeHook
 import io.github.nexalloy.morphe.youtube.video.videoid.VideoId
+import io.github.nexalloy.morphe.youtube.video.videoid.hookBackgroundPlayVideoId
 import io.github.nexalloy.morphe.youtube.video.videoid.hookVideoId
 import io.github.nexalloy.patch
 import io.github.nexalloy.scopedHook
 import org.luckypray.dexkit.wrap.DexMethod
 
-private const val SB_PREFERENCES_PACKAGE = "app.morphe.extension.youtube.sponsorblock.preferences"
 public fun categoryPreference(settingKey: String): BasePreference =
     object : BasePreference(
         settingKey,
@@ -61,6 +61,25 @@ public fun categoryPreference(settingKey: String): BasePreference =
         SegmentCategoryPreference::class.java
     ) {}
 
+private val overlayCallbacks = mutableListOf<(ViewGroup) -> Unit>()
+
+internal fun onControlsOverlayCreated(callback: (ViewGroup) -> Unit) {
+    overlayCallbacks += callback
+}
+
+internal val controlsOverlayHookPatch = patch {
+    val layoutId = ResourceUtils.getLayoutIdentifier("size_adjustable_youtube_controls_overlay")
+    val overlayId = ResourceUtils.getIdIdentifier("inset_overlay_view_layout")
+    val inflate = DexMethod("Landroid/view/LayoutInflater;->inflate(ILandroid/view/ViewGroup;)Landroid/view/View;")
+    ControlsOverlayFingerprint.hookMethod(scopedHook(inflate.toMethod()) {
+        after {
+            if (it.hasThrowable() || it.args[0] != layoutId) return@after
+            val overlay = (it.result as View).findViewById<ViewGroup>(overlayId) ?: return@after
+            overlayCallbacks.forEach { callback -> callback(overlay) }
+        }
+    })
+}
+
 val SponsorBlock = patch(
     name = "SponsorBlock",
     description = "Adds options to enable and configure SponsorBlock, which can skip undesired video segments such as sponsored content.",
@@ -69,7 +88,8 @@ val SponsorBlock = patch(
         VideoInformationPatch,
         VideoId,
         PlayerTypeHook,
-        LegacyPlayerControls,
+        playerTopButtonsPatch,
+        controlsOverlayHookPatch,
         VersionCheck
     )
 
@@ -79,13 +99,19 @@ val SponsorBlock = patch(
         SwitchPreference("morphe_sb_enabled", summary = true),
         PreferenceCategory(
             key = "morphe_sb_appearance_category",
+            titleKey = "morphe_appearance_title",
             sorting = PreferenceScreenPreference.Sorting.UNSORTED,
             preferences = setOf(
-                SwitchPreference("morphe_sb_voting_button", summary = true),
+                // ListPreference("morphe_sb_chapters"),
+                SwitchPreference(
+                    key = "morphe_sb_player_button",
+                    summary = true,
+                    tag = SponsorBlockPlayerButtonSwitchPreference::class.java
+                ),
                 SwitchPreference("morphe_sb_compact_skip_button", summary = true),
                 SwitchPreference("morphe_sb_auto_hide_skip_button", summary = true),
                 ListPreference(key = "morphe_sb_auto_hide_skip_button_duration"),
-                SwitchPreference("morphe_sb_toast_on_skip", summary = true),
+                SwitchPreference("morphe_sb_toast_on_skip", titleKey = "morphe_toast_on_skip_title", summary = true),
                 ListPreference(key = "morphe_sb_toast_on_skip_duration"),
                 SwitchPreference("morphe_sb_video_length_without_segments", summary = true),
                 SwitchPreference("morphe_sb_square_layout", summary = true)
@@ -111,13 +137,9 @@ val SponsorBlock = patch(
             key = "morphe_sb_create_segment_category",
             sorting = PreferenceScreenPreference.Sorting.UNSORTED,
             preferences = setOf(
-                SwitchPreference(
-                    key = "morphe_sb_create_new_segment",
-                    summary = true,
-                    tag = SponsorBlockCreateSegmentSwitchPreference::class.java,
-                ),
                 TextPreference(
                     key = "morphe_sb_create_new_segment_step",
+                    titleKey = "morphe_time_adjustment_step_title",
                     tag = SponsorBlockSegmentStepPreference::class.java,
                     inputType = InputType.NUMBER
                 ),
@@ -130,10 +152,11 @@ val SponsorBlock = patch(
         ),
         PreferenceCategory(
             key = "morphe_sb_general",
+            titleKey = "morphe_general_title",
             sorting = PreferenceScreenPreference.Sorting.UNSORTED,
             preferences = setOf(
                 SwitchPreference("morphe_sb_offline_segments", summary = true),
-                    SwitchPreference("morphe_sb_toast_on_connection_error", summary = true),
+                SwitchPreference("morphe_sb_toast_on_connection_error", titleKey = "morphe_toast_on_connection_error_title", summary = true),
                 SwitchPreference("morphe_sb_track_skip_count", summary = true),
                 TextPreference(
                     key = "morphe_sb_min_segment_duration",
@@ -141,6 +164,7 @@ val SponsorBlock = patch(
                 ),
                 TextPreference(
                     key = "morphe_sb_private_user_id_Do_Not_Share",
+                    titleKey = "morphe_private_user_id_title",
                     tag = SponsorBlockPrivateUserIdPreference::class.java,
                 ),
                 NonInteractivePreference(
@@ -181,14 +205,17 @@ val SponsorBlock = patch(
         )
     )
 
-    addTopControl(
-        R.layout.morphe_sb_button,
-        R.id.morphe_sb_voting_button,
-        R.id.morphe_sb_create_segment_button
-    )
-
     // Hook the video time methods.
     videoTimeHook(YouTubeSponsorBlockConfig::setVideoTime)
+
+    // A seek to the start of a video lands on its first frame, which some formats have after the start,
+    // so the start of a new segment is found by the seeks to the start.
+    SeekFingerprint.hookMethod {
+        before { SponsorBlockUtils.onVideoSeek(it.args[0] as Long) }
+    }
+
+    hookBackgroundPlayVideoId(YouTubeSponsorBlockConfig::setCurrentVideoId)
+    // Some app versions do not reach the background play hook for regular playback.
     hookVideoId(YouTubeSponsorBlockConfig::setCurrentVideoId)
 
     // Seekbar drawing
@@ -196,8 +223,9 @@ val SponsorBlock = patch(
     ::seekbarOnDrawFingerprint.hookMethod {
         val sponsorBarRectField = ::SponsorBarRect.field
         before { param ->
-            // Get left and right of seekbar rectangle.
+            // Set seekbar bounds.
             rectSetOnce = false
+            SponsorBlockViewController.setSeekbar(param.thisObject as View)
             YouTubeSponsorBlockConfig.setSeekbarRectangle(sponsorBarRectField.get(param.thisObject) as Rect)
         }
     }
@@ -228,19 +256,7 @@ val SponsorBlock = patch(
         )
     )
 
-    // Change visibility of the buttons.
-    initializeTopControl(
-        ControlInitializer(
-            R.id.morphe_sb_create_segment_button,
-            CreateSegmentButton::initializeLegacyButton
-        )
-    )
-    initializeTopControl(
-        ControlInitializer(
-            R.id.morphe_sb_voting_button,
-            VotingButton::initializeLegacyButton
-        )
-    )
+    addPlayerTopButton(PlayerButton.SPONSOR_BLOCK_CREATE_SEGMENT, SponsorBlockButton::initializeTopButton)
 
     // Append the new time to the player layout.
     AppendTimeFingerprint.hookMethod {
@@ -253,17 +269,7 @@ val SponsorBlock = patch(
     onCreateHook(YouTubeSponsorBlockConfig::initialize)
 
     // Initialize the SponsorBlock view.
-    val controls_overlay_layout =
-        ResourceUtils.getLayoutIdentifier("size_adjustable_youtube_controls_overlay")
-    ::controlsOverlayFingerprint.hookMethod(scopedHook(DexMethod("Landroid/view/LayoutInflater;->inflate(ILandroid/view/ViewGroup;)Landroid/view/View;").toMember()) {
-        val insetOverlayViewLayout = inset_overlay_view_layout
-        after { param ->
-            if (param.args[0] != controls_overlay_layout) return@after
-            val layout = param.result as ViewGroup
-            val overlay_view = layout.findViewById<ViewGroup>(insetOverlayViewLayout)
-            SponsorBlockViewController.initialize(overlay_view)
-        }
-    })
+    onControlsOverlayCreated(SponsorBlockViewController::initialize)
 
     AdProgressTextViewVisibilityFingerprint.hookMethod {
         val adProgressTextField = ::AdProgressTextField.field
@@ -273,9 +279,19 @@ val SponsorBlock = patch(
         }
     }
 
+    // Save and remove the segments of downloaded videos.
     OfflineVideoEndpointFingerprint.hookMethod {
         before { YouTubeSponsorBlockConfig.offlineVideoAction(it.args[2] as String, it.args[3] as Enum<*>) }
     }
+
+    // Show SponsorBlock chapters in the seekbar.
+    // TODO: Bridge the host timeline marker store and its update and clear callbacks.
+
+    // Show the chapter title of SponsorBlock chapters as a button.
+    // TODO: Supply the empty chapter-list command and intercept the title click.
+
+    // Keep the thumbnails of the original chapters, to show them in the chapter list of combined chapters.
+    // TODO: Read the original chapter list when it is constructed.
 
     // FIXME: Skip buttons do not show in new player controls layout.
     //        Skip buttons may need to be added at runtime like other overlay buttons.

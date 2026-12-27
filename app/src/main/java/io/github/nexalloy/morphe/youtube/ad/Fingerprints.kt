@@ -46,6 +46,10 @@ internal object FullScreenEngagementAdContainerFingerprint : Fingerprint(
     )
 )
 
+/**
+ * 21.48 and older.
+ */
+@RequireAppVersion(maxVersion = "21.49.000")
 internal object GetPremiumViewFingerprint : Fingerprint(
     definingClass = "Lcom/google/android/apps/youtube/app/red/presenter/CompactYpcOfferModuleView;",
     name = "onMeasure",
@@ -64,6 +68,11 @@ internal object GetPremiumViewFingerprint : Fingerprint(
     )
 )
 
+/**
+ * Shows the timely shelf of the player overlay for a single overlay layout.
+ * The last match reads the layout field that marks it as a timely shelf layout,
+ * which is also read when an A/B flag (21.38+) skips the layout id check.
+ */
 internal object PlayerOverlayTimelyShelfFingerprint : Fingerprint(
     accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.FINAL),
     returnType = "V",
@@ -80,6 +89,9 @@ val playerOverlayTimelyShelfLayoutFlag = findFieldDirect {
     PlayerOverlayTimelyShelfFingerprint.instructionMatches.last().instruction.fieldRef!!
 }
 
+/**
+ * 21.43+ Shows the timely shelves of the player overlay for all their layouts at once.
+ */
 @SkipTest
 private object PlayerOverlayTimelyShelvesFingerprint : Fingerprint(
     accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.FINAL),
@@ -114,6 +126,14 @@ val playerOverlayTimelyShelvesMap = findClassDirect {
 val playerOverlayTimelyShelvesLayout = findFieldDirect {
     PlayerOverlayTimelyShelvesFingerprint.instructionMatches[1].instruction.fieldRef!!
 }
+
+internal object MiniplayerPaidPromotionLabelFingerprint : Fingerprint(
+    filters = listOf(
+        resourceLiteral(ResourceType.ID, "modern_miniplayer_subtitle_text"),
+        methodCall(opcode = Opcode.INVOKE_VIRTUAL, name = "findViewById", location = MatchAfterImmediately()),
+        opcode(Opcode.MOVE_RESULT_OBJECT, MatchAfterImmediately())
+    )
+)
 
 internal object LoadVideoAdsFingerprint : Fingerprint(
     strings = listOf(

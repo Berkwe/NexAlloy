@@ -4,12 +4,10 @@ package io.github.nexalloy
 
 import android.annotation.SuppressLint
 import android.app.Activity
-import android.app.ActivityManager
 import android.app.Application
 import android.content.Context.MODE_PRIVATE
 import android.os.Build
 import android.os.Bundle
-import android.os.Process
 import android.webkit.WebView
 import app.morphe.extension.shared.Logger
 import app.morphe.extension.shared.ResourceUtils
@@ -22,7 +20,10 @@ import io.github.libxposed.api.XposedInterface.Hooker
 import io.github.libxposed.api.XposedModuleInterface
 import io.github.nexalloy.BuildConfig.DEBUG
 import io.github.nexalloy.morphe.Fingerprint
-import io.github.nexalloy.morphe.FingerprintQueryCache
+import io.github.nexalloy.morphe.FingerprintMatchCache
+import kotlinx.serialization.KSerializer
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.serializer
 import org.luckypray.dexkit.DexKitBridge
 import org.luckypray.dexkit.DexKitCacheBridge
 import org.luckypray.dexkit.annotations.DexKitExperimentalApi
@@ -145,6 +146,17 @@ class SharedPrefCache(app: Application) : DexKitCacheBridge.Cache {
     }
 }
 
+/** Store a finder's entire result under the same APK and module ID as DexKit members. */
+internal fun <T : Any> DexKitCacheBridge.Cache.getOrResolve(
+    dexkit: DexKitCacheBridge.RecyclableBridge,
+    finder: KProperty0<DexKitBridge.() -> T>,
+    serializer: KSerializer<T>,
+): T = synchronized(this) {
+    val key = "result:${finder.name}"
+    getString(key, null)?.let { return Json.decodeFromString(serializer, it) }
+    dexkit.withBridge(finder.get()).also { putString(key, Json.encodeToString(serializer, it)) }
+}
+
 class DependedHookFailedException(
     subHookName: String, exception: Throwable
 ) : Exception("Depended hook $subHookName failed.", exception)
@@ -168,7 +180,6 @@ class PatchExecutor(
     private var initializationProgress: InitializationProgress? = null
 
     // cache
-    private val moduleRel = BuildConfig.COMMIT_HASH
     private var cache = SharedPrefCache(appContext)
     private var dexkit = run {
         System.loadLibrary("dexkit")
@@ -176,8 +187,8 @@ class PatchExecutor(
         DexKitCacheBridge.create("", lpparam.applicationInfo.sourceDir)
     }
 
-    fun applyPatches(patches: Array<Patch>) {
-        this.patches = patches.filter(::isPatchEnabled).toTypedArray()
+    fun applyPatches(patchInfo: AppPatchInfo): List<String> {
+        patches = patchInfo.patches.filter(::isPatchEnabled).toTypedArray()
         val t = measureTimeMillis {
             try {
                 loadCacheIfValid()
@@ -185,19 +196,20 @@ class PatchExecutor(
                 XposedBridge.log("${lpparam.applicationInfo.packageName} version: ${getAppVersion()}")
 
                 executePatches()
-                finalizePatching()
+                finalizePatching(showFailureToast = patchInfo.supportedVersion == null)
                 logDebugInfo()
             } finally {
                 try {
                     dexkit.close()
                 } finally {
-                    FingerprintQueryCache.shared.clearClosedBridges()
+                    FingerprintMatchCache.shared.clearClosedBridges()
                     initializationProgress?.close()
                     initializationProgress = null
                 }
             }
         }
         Logger.printDebug { "${lpparam.packageName} handleLoadPackage: ${t}ms" }
+        return failedPatches.map { it.name }
     }
 
     fun isPatchEnabled(patch: Patch): Boolean =
@@ -209,7 +221,7 @@ class PatchExecutor(
         // also no cache if is DEBUG
         val packageInfo = appContext.packageManager.getPackageInfo(appContext.packageName, 0)
 
-        val id = "${packageInfo.lastUpdateTime}-$moduleRel"
+        val id = packageInfo.patchCacheKey
         val cachedId = cache.getString("id", null)
         val isCached = cachedId.equals(id) && !DEBUG
 
@@ -220,13 +232,7 @@ class PatchExecutor(
         if (!isCached) {
             cache.clearAll()
             cache.putString("id", id)
-            val processName = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                Application.getProcessName()
-            } else {
-                appContext.getSystemService(ActivityManager::class.java).runningAppProcesses
-                    ?.firstOrNull { it.pid == Process.myPid() }?.processName
-            }
-            if (lpparam.packageName == "com.google.android.youtube" && processName == lpparam.packageName) {
+            if (lpparam.packageName == YOUTUBE_PACKAGE_NAME && appContext.isMainProcess()) {
                 initializationProgress = runCatching {
                     InitializationProgress.start(appContext, patches.size)
                 }.onFailure { XposedBridge.log(it) }.getOrNull()
@@ -266,12 +272,16 @@ class PatchExecutor(
         }
     }
 
-    private fun finalizePatching() {
+    private fun finalizePatching(showFailureToast: Boolean) {
         cache.saveCache()
         val success = failedPatches.isEmpty()
         if (!success) {
             XposedBridge.log("${lpparam.applicationInfo.packageName} version: ${getAppVersion()}")
-            Utils.showToastLong("Error while apply following patches:\n${failedPatches.joinToString { it.name }}")
+            val patchNames = failedPatches.joinToString { it.name }
+            XposedBridge.log("Error while applying patches: $patchNames")
+            if (showFailureToast) {
+                Utils.showToastLong("Error while apply following patches:\n$patchNames")
+            }
         }
     }
 
@@ -286,13 +296,7 @@ class PatchExecutor(
 
     private fun getAppVersion(): String {
         val packageInfo = appContext.packageManager.getPackageInfo(appContext.packageName, 0)
-        val versionName = packageInfo.versionName
-        val versionCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            packageInfo.longVersionCode
-        } else {
-            @Suppress("DEPRECATION") packageInfo.versionCode
-        }
-        return "$versionName ($versionCode)"
+        return "${packageInfo.versionName} (${packageInfo.versionCodeCompat})"
     }
 
     fun dependsOn(vararg patches: Patch) {
@@ -339,6 +343,9 @@ class PatchExecutor(
     val KProperty0<FindMethodListFunc>.dexMethodList
         get() = getDexMethods(this.name, this.get())
 
+    internal inline val <reified T : Any> KProperty0<DexKitBridge.() -> T>.result: T
+        get() = cache.getOrResolve(dexkit, this, serializer())
+
     val KProperty0<FindFieldFunc>.dexField
         get() = getDexField(this.name, this.get())
 
@@ -367,14 +374,14 @@ class PatchExecutor(
         get() = this::class.simpleName ?: error("Anonymous Fingerprint has no cache key")
 
     fun Fingerprint.hookMethod(block: HookDsl<IHookCallback>.() -> Unit) {
-        getDexMethod(cacheKey) { this@hookMethod.run() }.hookMethod(block)
+        dexMethod.hookMethod(block)
     }
 
     fun Fingerprint.hookMethod(callback: XC_MethodHook) {
-        getDexMethod(cacheKey) { this@hookMethod.run() }.hookMethod(callback)
+        dexMethod.hookMethod(callback)
     }
 
-    val Fingerprint.dexMethod get() = getDexMethod(cacheKey) { this@dexMethod.run() }
+    val Fingerprint.dexMethod get() = getDexMethod(cacheKey) { this@dexMethod() }
 
     val Fingerprint.member get() = dexMethod.toMember()
 

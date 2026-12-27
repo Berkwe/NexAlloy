@@ -9,6 +9,7 @@ package io.github.nexalloy.morphe.newx.premium
 import app.morphe.extension.crimera.settings.SettingsRegistry
 import io.github.nexalloy.hookMethod
 import io.github.nexalloy.patch
+import org.luckypray.dexkit.util.DexSignUtil.getTypeSign
 
 internal const val HIDE_PREMIUM_UPSELL = "newx.content.hide_premium_upsell"
 
@@ -17,10 +18,9 @@ internal val RemovePremiumUpsell = patch(
     description = "Hides the premium upsell chip from the NewX home top bar.",
 ) {
     val target = HomeNavUpsell.method
-    val state = target.parameterTypes.indexOfFirst {
-        it.name.startsWith("com.x.home.") && !it.name.startsWith("com.x.home.tabbed.")
-    }
-    check(state >= 0)
+    // A null home navigation state skips rendering the upsell chip.
+    val state = homeNavStateParameterIndex(target.parameterTypes.map(::getTypeSign))
+        ?: error("NewX home-nav upsell composable lost its state parameter")
     target.hookMethod {
         before {
             if (SettingsRegistry.getBooleanOrDefault(HIDE_PREMIUM_UPSELL, true)) it.args[state] = null

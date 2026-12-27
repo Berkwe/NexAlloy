@@ -1,3 +1,13 @@
+/*
+ * Copyright 2026 Morphe.
+ * https://github.com/MorpheApp/morphe-patches
+ *
+ * Original hard forked code:
+ * https://github.com/ReVanced/revanced-patches/commit/724e6d61b2ecd868c1a9a37d465a688e83a74799
+ *
+ * See the included NOTICE file for GPLv3 Section 7 terms that apply to Morphe contributions.
+ */
+
 package io.github.nexalloy.morphe.youtube.video.quality
 
 import `j$`.util.Optional
@@ -7,11 +17,10 @@ import io.github.nexalloy.callMethod
 import io.github.nexalloy.hookMethod
 import io.github.nexalloy.morphe.shared.misc.downloads.FormatStreamProxy
 import io.github.nexalloy.morphe.shared.misc.downloads.formatStreamInterfacePatch
+import io.github.nexalloy.morphe.shared.misc.proto.parseWithRegistry
 import io.github.nexalloy.morphe.shared.misc.settings.preference.ListPreference
 import io.github.nexalloy.morphe.shared.misc.settings.preference.SwitchPreference
 import io.github.nexalloy.morphe.youtube.insertLiteralOverride
-import io.github.nexalloy.morphe.youtube.interaction.downloads.GeneratedRegistryFingerprint
-import io.github.nexalloy.morphe.youtube.interaction.downloads.ProtobufClassParseByteArrayWithRegistryFingerprint
 import io.github.nexalloy.morphe.youtube.misc.playertype.PlayerTypeHook
 import io.github.nexalloy.morphe.youtube.misc.playservice.VersionCheck
 import io.github.nexalloy.morphe.youtube.misc.playservice.is_21_17_or_greater
@@ -107,12 +116,17 @@ val RememberVideoQuality = patch {
         }
     }
 
+    // The quality menu of regular videos shows a check mark on the quality selected,
+    // which is the quality of the last quality event. When the video loads, the event is
+    // the video quality setting without a quality, so the default quality is not checked.
+    // With the 'Advanced' setting, the quality playing is used as the quality selected.
+    // TODO Override only the advanced quality event resolution before the menu filters the list.
+
     // The server chooses the quality of SABR streams from the client ABR state sent with each request.
     // The first request of a video sends the initial video quality as the sticky resolution,
     // but the requests sent while the video plays have none, so the server can switch to another quality.
     // The quality is sent as if the user just selected it, in every request.
-    val parseFrom = ProtobufClassParseByteArrayWithRegistryFingerprint.method
-    val registry = GeneratedRegistryFingerprint.method.invoke(null)
+    val parse = parseWithRegistry()
     ClientAbrStateFingerprint.hookMethod {
         after {
             val state = it.result ?: return@after
@@ -120,7 +134,7 @@ val RememberVideoQuality = patch {
                 state.callMethod("toByteArray") as ByteArray
             ) ?: return@after
             val defaultInstance = state.javaClass.getMethod("getDefaultInstance").invoke(null)
-            it.result = parseFrom.invoke(null, defaultInstance, bytes, registry)
+            it.result = parse(defaultInstance, bytes)
         }
     }
 
@@ -286,19 +300,29 @@ val RememberVideoQuality = patch {
             }
         }
 
-        // The inner call is reached only after the media source's live-stream time checks.
+        // The preparation call can still return through a live-stream guard in 21.50+.
+        // Use the actual video track discard, with the original playback time before Math.max.
         val sourceManager = (if (is_21_46_or_greater) ::obfuscatedSourceManagerField else ::mediaSourceBufferManagerField).field
-        (if (is_21_46_or_greater) ::obfuscatedSourceDiscardMethod.method else MediaPushMediaSourceDiscardBufferFingerprint.method).hookMethod(scopedHook((if (is_21_46_or_greater) ::obfuscatedSourcePrepareDiscardMethod else ::mediaSourcePrepareDiscardMethod).method) {
-            after {
-                if (innerDepth == 0 && !it.hasThrowable() && it.thisObject === outerParam.thisObject &&
-                    RememberVideoQualityPatch.shouldClearPlayedVideoSegment()) {
-                    val manager = sourceManager.get(outerParam.thisObject)
-                    val media = getMedia.invoke(manager, videoTrack)!!
-                    if (discardBeforeSegment(media, outerParam.args[0] as Long)) {
-                        RememberVideoQualityPatch.onPlayedVideoSegmentCleared()
-                    }
+        val sourceDiscard = (if (is_21_46_or_greater) ::ObfuscatedSourceDiscardFingerprint
+            else ::MediaPushMediaSourceDiscardBufferFingerprint).method
+        val parameters = sourceDiscard.parameterTypes
+        val timeIndex = parameters.indices.first { parameters[it] == Long::class.javaPrimitiveType }
+        sourceDiscard.hookMethod(scopedHook(discardBefore) {
+            before {
+                if (innerDepth != 0 || !RememberVideoQualityPatch.shouldClearPlayedVideoSegment()) return@before
+                val manager = sourceManager.get(outerParam.thisObject)
+                if (it.thisObject !== getMedia.invoke(manager, videoTrack)) return@before
+                if (discardBeforeSegment(it.thisObject, outerParam.args[timeIndex] as Long)) {
+                    RememberVideoQualityPatch.onPlayedVideoSegmentCleared()
                 }
             }
         })
     }
+
+    // When a video loaded online has an offline copy, the player plays only the streams of the copy,
+    // so the quality menu has only its quality and the default quality is not used.
+    // The offline copies that YouTube saved by itself, without the user downloading the video,
+    // are not used for the videos loaded online, such as some Shorts on some accounts.
+    // The method returns the player response loaded online when there is no offline copy.
+    // TODO Apply ignoreOfflineVideo only to the offline lookup in the online response loader.
 }

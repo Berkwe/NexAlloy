@@ -20,7 +20,7 @@ private const val MEDIA_TAB_FEATURE = "x_lite_profile_photos_videos_tabs_enabled
 
 internal fun registerProfileMediaSettings(galleryEnabled: Boolean) {
     SettingsRegistry.registerCategory(
-        CATEGORY, "piko_newx_category_post_actions_media_title", "piko_newx_category_post_actions_media_summary",
+        CATEGORY, "piko_newx_category_post_actions_media_title", null,
         "ic_vector_post_with_media", 400,
     )
     SettingsRegistry.registerSingleChoice(
@@ -51,7 +51,10 @@ internal val DefaultMediaTab = patch(
             if (selected !== pending) pendingTab.set(param.thisObject, selected)
         }
     }
-    ProfileFeatureSwitch.hookMethod {
-        before { if (it.args[0] == MEDIA_TAB_FEATURE) it.result = true }
+    // The server-backed read and local peek both consult this feature switch.
+    for (accessor in listOf(ProfileFeatureSwitch.method, ProfileFeatureSwitchPeek.method)) {
+        accessor.hookMethod {
+            after { if (!it.hasThrowable() && it.args[0] == MEDIA_TAB_FEATURE) it.result = true }
+        }
     }
 }

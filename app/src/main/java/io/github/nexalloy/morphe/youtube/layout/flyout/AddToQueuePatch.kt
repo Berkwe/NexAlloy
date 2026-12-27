@@ -16,9 +16,12 @@ import io.github.nexalloy.morphe.shared.misc.settings.preference.noTitleUnsorted
 import io.github.nexalloy.morphe.youtube.layout.hide.general.ContextualMenuItemBuilderOnClickFingerprint
 import io.github.nexalloy.morphe.youtube.layout.hide.general.contextualMenuItemMessageField
 import io.github.nexalloy.morphe.youtube.layout.playlistautoplay.navigationIntentHook
+import io.github.nexalloy.morphe.youtube.layout.playlistautoplay.nextPlayerControl
+import io.github.nexalloy.morphe.youtube.layout.playlistautoplay.previousPlayerControl
 import io.github.nexalloy.morphe.youtube.misc.auth.authHookPatch
 import io.github.nexalloy.morphe.youtube.misc.loadvideo.loadVideoHookPatch
 import io.github.nexalloy.morphe.youtube.misc.playservice.is_21_05_or_greater
+import io.github.nexalloy.morphe.youtube.misc.playservice.is_21_15_or_greater
 import io.github.nexalloy.morphe.youtube.misc.settings.PreferenceScreen
 import io.github.nexalloy.morphe.youtube.video.information.VideoInformationPatch
 import io.github.nexalloy.morphe.youtube.video.information.playerStatusOverrideHook
@@ -33,20 +36,25 @@ val addToQueuePatch = patch(
 
     PreferenceScreen.FEED_VIDEO_MENU.addPreferences(
         noTitleUnsortedPreferenceCategory(
-            // TODO: Port the native playlist queue before exposing its queue type.
-            // ListPreference("morphe_queue_type"),
+            // The native queue requires 21.16+.
+            // if (is_21_15_or_greater) {
+            //     ListPreference("morphe_queue_type")
+            // } else {
             ListPreference(
                 key = "morphe_queue_type",
                 entriesKey = "morphe_queue_type_legacy_entries",
                 entryValuesKey = "morphe_queue_type_legacy_entry_values"
             ),
-            // TODO Native playlist queue paging requires its unported queue engine.
+            // }
             // SwitchPreference("morphe_native_queue_fetch_on_scroll", summary = true),
             // SwitchPreference("morphe_native_queue_thumbnail_button", summary = true),
             // SwitchPreference("morphe_native_queue_thumbnail_swap_actions", summary = true)
         )
     )
 
+    // TODO: Port the native playlist queue engine and paging before exposing its options.
+    // Background Next also needs the notification service navigator and playback wrapper
+    // to attach the local queue. Until then the extension defers playback until resume.
     val runnableField = ::feedFlyoutButtonRunnableField.field
     FeedFlyoutButtonsInitializerFingerprint.hookMethod(scopedHook(::feedFlyoutMenuItemOptionalMethod.method) {
         before {
@@ -80,6 +88,16 @@ val addToQueuePatch = patch(
                     it.result = null
                 }
             }
+        }
+    }
+
+    // Morphe installs these player controls with the native playlist queue on 21.15+.
+    if (is_21_15_or_greater) {
+        ::nextPlayerControl.hookMethod {
+            before { if (LocalQueuePatch.onPlayerControlPressed(true)) it.result = null }
+        }
+        ::previousPlayerControl.hookMethod {
+            before { if (LocalQueuePatch.onPlayerControlPressed(false)) it.result = null }
         }
     }
 

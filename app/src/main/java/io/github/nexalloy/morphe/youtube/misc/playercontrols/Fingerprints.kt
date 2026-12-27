@@ -3,20 +3,37 @@ package io.github.nexalloy.morphe.youtube.misc.playercontrols
 import io.github.nexalloy.RequireAppVersion
 import io.github.nexalloy.morphe.AccessFlags
 import io.github.nexalloy.morphe.Fingerprint
+import io.github.nexalloy.morphe.InstructionLocation.MatchAfterImmediately
+import io.github.nexalloy.morphe.InstructionLocation.MatchAfterWithin
 import io.github.nexalloy.morphe.InstructionLocation.MatchFirst
 import io.github.nexalloy.morphe.Opcode
 import io.github.nexalloy.morphe.OpcodesFilter
+import io.github.nexalloy.morphe.ResourceType
 import io.github.nexalloy.morphe.StringComparisonType
+import io.github.nexalloy.morphe.checkCast
 import io.github.nexalloy.morphe.findFieldDirect
 import io.github.nexalloy.morphe.findFieldListDirect
 import io.github.nexalloy.morphe.findMethodDirect
 import io.github.nexalloy.morphe.findMethodListDirect
 import io.github.nexalloy.morphe.literal
 import io.github.nexalloy.morphe.methodCall
+import io.github.nexalloy.morphe.opcode
+import io.github.nexalloy.morphe.resourceLiteral
 import io.github.nexalloy.morphe.resourceMappings
 import io.github.nexalloy.morphe.shared.misc.litho.context.ConversionContextToStringFingerprint
 import io.github.nexalloy.morphe.string
 import java.lang.reflect.Modifier
+
+internal object PlayerTopControlsInflateFingerprint : Fingerprint(
+    accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.FINAL),
+    returnType = "V",
+    parameters = listOf(),
+    filters = listOf(
+        resourceLiteral(ResourceType.ID, "controls_layout_stub"),
+        methodCall(smali = "Landroid/view/ViewStub;->inflate()Landroid/view/View;"),
+        opcode(Opcode.MOVE_RESULT_OBJECT, MatchAfterImmediately())
+    )
+)
 
 val fullscreen_button_id get() = resourceMappings["id", "fullscreen_button"]
 
@@ -42,6 +59,23 @@ internal object AutonavEndscreenOverlayFingerprint : Fingerprint(
     returnType = "Ljava/lang/String;",
     parameters = listOf(),
     strings = listOf("player_overlay_player_autonav_endscreen")
+)
+
+/**
+ * Matches same method as [ControlsOverlayFingerprint] and [CreatePlayerOverviewFingerprint].
+ */
+@RequireAppVersion("20.40.00")
+internal object PlayerBottomGradientScrimFingerprint : Fingerprint(
+    returnType = "V",
+    parameters = listOf(),
+    filters = listOf(
+        resourceLiteral(ResourceType.ID, "bottom_gradient_scrim_overlay"),
+        checkCast("Landroid/widget/ImageView;", MatchAfterWithin(10)),
+        opcode(Opcode.NEW_INSTANCE),
+        opcode(Opcode.IPUT_OBJECT),
+        opcode(Opcode.IPUT_OBJECT, MatchAfterImmediately()),
+        opcode(Opcode.IPUT_OBJECT, MatchAfterImmediately()),
+    )
 )
 
 internal object PlayerControlsVisibilityEntityModelInit : Fingerprint(

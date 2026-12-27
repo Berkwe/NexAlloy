@@ -6,38 +6,44 @@
 ./gradlew :app:testDebugUnitTest --tests io.github.nexalloy.FingerprintsKtTest
 ```
 
-The report is `app/build/reports/fingerprints/testDebugUnitTest.json`. Other Gradle test tasks use their task name as the filename. Read this JSON directly, or use the standard-library Python helper for filtering and the skill's isolated failure rule:
+The report is `app/build/reports/fingerprints/testDebugUnitTest.json`. Other Gradle test tasks use their task name as the filename. Read this JSON directly, or use the standard-library Python helper to filter results:
 
 ```sh
 python .agents/skills/merge-upstream-patches/scripts/summarize_fingerprints.py
 python .agents/skills/merge-upstream-patches/scripts/summarize_fingerprints.py --group 'layout.*' --details
-python .agents/skills/merge-upstream-patches/scripts/summarize_fingerprints.py --fingerprint '*Fingerprint' --apk '*21.41.*' --format json
+python .agents/skills/merge-upstream-patches/scripts/summarize_fingerprints.py --fingerprint 'PlayerParameterBuilder*Fingerprint' --apk 'com.google.android.youtube-*' --format json
 ```
 
 The optional positional argument selects another JSON report. `--group`, `--fingerprint`, and `--apk` accept case-sensitive glob patterns and can be repeated. Groups can be selected by their short display name or full package name. Finder getter names retain the test output's initial capital letter. `--details` includes matched members and skip reasons; JSON output always includes individual records.
 
 ## JSON contents
 
-The versioned report records run timestamps, completion, APK paths, app names, actual manifest versions, and test groups identified by their full Kotlin package. Each group records its completion, unexpected group errors, and individual fingerprint/finder results. Each result includes its name, status, matched members as a list, execution time, skip reason, and exception details when applicable. `matches` uses Dalvik descriptors for DexKit classes, fields, and methods, falling back to string representations for other values. Console output retains the original readable member signatures.
+The report records run timestamps, completion, APK paths, app names, versions, and test groups identified by their full Kotlin package. [ApkContext](../../../../app/src/test/java/io/github/nexalloy/ApkContext.kt) strips the first hyphen and everything after it from the manifest version name. For example, `21.51.366-BETA` appears as `21.51.366` in `version`. Use the `apk` path and verified manifest version name and code to identify each build, including multiple codes for the same version name.
+
+Each group records its completion, unexpected group errors, and individual fingerprint/finder results. Each result includes its name, status, matched members as a list, execution time, skip reason, and exception details when applicable. `matches` uses Dalvik descriptors for DexKit classes, fields, and methods, falling back to string representations for other values. Console output retains the original readable member signatures.
 
 - `matched`: the member actually executed and returned a non-null result. Lists must be nonempty. Match count is the length of `matches`; a match does not prove the intended injection point.
-- `skipped`: the member was skipped with reason `skip_test`, `target_app`, or `version`. No skip counts as a pass.
+- `skipped` records `skip_test`, `target_app`, or `version` for annotation checks. When a finder throws `FingerprintNotApplicableException`, [the runner](../../../../app/src/test/java/io/github/nexalloy/FingerprintsKtTest.kt) uses the exception message as the reason. Check that the skip is expected for that APK and verify the active alternative. No skip counts as a pass.
 - `unvalidated`: an execution returned `null`.
 - `failed`: an execution raised an exception. Unexpected discovery or group setup failures are recorded separately on the group.
 
 The helper adds `unobserved` when a fingerprint recorded for one APK is absent from another APK of the same app, or when a group contains no member results. An undiscovered member is not a pass. Full package names distinguish groups that share the same display name.
 
+## Check discovery and regressions
+
+1. Check the expected packages and final finders against the source. [FingerprintsKtTest](../../../../app/src/test/java/io/github/nexalloy/FingerprintsKtTest.kt) scans compiled classes under the app package and includes `shared` for YouTube and YouTube Music. It discovers visible fingerprint objects and top-level getters returning a fingerprint or a `DexKitBridge.() -> T` finder in any Kotlin source file. A helper factory alone has no test entry.
+2. For an empty group or missing member, check the package, getter visibility, annotations and compiled classes. Rerun after moving or adding declarations during a build. The helper cannot flag a finder missing on every APK unless you explicitly filter for it.
+3. Compare the same APK, full package and finder across runs. Account for renames, splits and removals. Check descriptor identities and counts, including a previous match that now skips. For changed targets, verify the actual branch, receiver and value flow in the APK. A method with the right signature can still belong to a different branch.
+
 ## Failure and coverage rules
 
-The raw JSON preserves actual outcomes. The helper applies the isolated failure rule before filtering: a named fingerprint's single failure is silently omitted when at least one other APK actually matches it and every other relevant execution passes. Explicit version/app skips are outside that fingerprint's applicability and are excluded from this decision; they never count as passes. `skip_test`, missing observations, null results, a second failure, or lack of any actual pass prevents suppression. Unidentified group failures are never suppressed. Do not include accepted isolated failures in user-facing reports or validation gaps.
+The report is reset at the start of the parameterized test and written after the test class, including when fingerprint assertions fail. `complete` covers the APKs discovered by the runner and their test groups. Check the timestamps and compare the reported paths with the required version matrix. APK filenames unrecognized by the test factory and paths with hidden components are excluded from validation. Preserve deliberate exclusions and report any missing required inputs. The helper rejects incomplete reports.
 
-The report is reset at the start of the parameterized test and written after the test class, including when fingerprint assertions fail. `complete` means all expected APKs initialized and all discovered groups finished; it does not mean every fingerprint passed. An interrupted run can leave an incomplete report, which the helper rejects. Check the timestamps against the run you requested. APK filenames unrecognized by the test factory are excluded from validation. `FilePathArgumentsProvider` also excludes paths containing hidden components; preserve those deliberate exclusions when checking coverage. Confirm added inputs through the report's APK paths and manifest versions.
-
-Helper exit status is `0` when no retained failures or null results remain, `1` when either remains, and `2` for invalid/incomplete reports or unmatched filters. Exit `0` alone does not establish coverage: inspect skips and unobserved records for affected fingerprints. Preserve the Gradle outcome separately to assess build or infrastructure failures.
+The helper exits with status `0` when the selected results contain no failures or null results, `1` when either occurs, and `2` for invalid/incomplete reports or unmatched filters. Inspect skips and unobserved records to assess coverage. Preserve the Gradle outcome separately to assess build or infrastructure failures.
 
 Use matched member identities for subsequent `dexsql` inspection. Keep patch-specific control-flow checks and comparisons with a patched APK of the same version in the individual task. No HTML, XML, console parsing, or APK-order inference is needed.
 
-For retained failures across multiple APKs, group them by fingerprint and inspect shared parent fingerprints or finders before treating dependent failures as separate defects. Compare local constraints with the corresponding upstream alternatives, then inspect failing APKs for missing signatures, unstable method names, or overly broad parent queries. After a fix, rerun the available relevant APKs and verify the final finders and their dependent groups, including both older and newer signatures.
+For failures across multiple APKs, group them by fingerprint and inspect shared parent fingerprints or finders before treating dependent failures as separate defects. Compare local constraints with the corresponding upstream alternatives, then inspect failing APKs for missing signatures, unstable method names, or overly broad parent queries. After a fix, rerun the available relevant APKs and verify the final finders and their dependent groups, including both older and newer signatures.
 
 After changing the helper, run:
 

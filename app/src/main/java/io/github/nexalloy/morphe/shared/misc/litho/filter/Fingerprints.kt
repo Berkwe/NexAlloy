@@ -1,3 +1,13 @@
+/*
+ * Copyright 2026 Morphe.
+ * https://github.com/MorpheApp/morphe-patches
+ *
+ * Original hard forked code:
+ * https://github.com/ReVanced/revanced-patches/commit/724e6d61b2ecd868c1a9a37d465a688e83a74799
+ *
+ * See the included NOTICE file for GPLv3 Section 7 terms that apply to Morphe contributions.
+ */
+
 package io.github.nexalloy.morphe.shared.misc.litho.filter
 
 import io.github.nexalloy.AllowAbstract
@@ -8,7 +18,6 @@ import io.github.nexalloy.morphe.Fingerprint
 import io.github.nexalloy.morphe.InstructionLocation.MatchAfterImmediately
 import io.github.nexalloy.morphe.InstructionLocation.MatchAfterWithin
 import io.github.nexalloy.morphe.Opcode
-import io.github.nexalloy.morphe.StrictQuery
 import io.github.nexalloy.morphe.fieldAccess
 import io.github.nexalloy.morphe.findClassDirect
 import io.github.nexalloy.morphe.findFieldDirect
@@ -73,23 +82,6 @@ object ComponentCreateFingerprint : Fingerprint(
         opcode(Opcode.RETURN_OBJECT),
         string("Element missing correct type extension"),
         string("Element missing type")
-    )
-)
-
-internal object ProtobufBufferEncodeFingerprint : Fingerprint(
-    accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.FINAL),
-    returnType = "[B",
-    parameters = listOf(),
-    filters = listOf(
-        fieldAccess(
-            opcode = Opcode.IGET_OBJECT,
-//            definingClass = "this",
-            type = "Lcom/google/android/libraries/elements/adl/UpbMessage;"
-        ),
-        methodCall(
-            definingClass = "Lcom/google/android/libraries/elements/adl/UpbMessage;",
-            name = "jniEncode"
-        )
     )
 )
 
@@ -159,7 +151,6 @@ internal object ObservableListConstructorFingerprint : Fingerprint(
  * section out again without it. The grids of the tablet layout that group the items of a section
  * into rows, such as the related videos, are laid out again too.
  */
-@StrictQuery
 @TargetApp("youtube")
 internal object ListSectionRemoveItemFingerprint : Fingerprint(
     returnType = "V",
@@ -206,7 +197,6 @@ internal object ListSectionReleaseFingerprint : Fingerprint(
  * Updates a section of a list after its items are removed. A grid lays out its rows again,
  * otherwise the items are removed one by one.
  */
-@StrictQuery
 @TargetApp("youtube")
 internal object ListSectionUpdateRowsFingerprint : Fingerprint(
     classFingerprint = ListSectionRemoveItemFingerprint,
@@ -241,7 +231,7 @@ private fun commandEventDataDecoratorsField() =
 
 @TargetApp("youtube")
 internal object CommandEventDataDecoratorsFingerprint : Fingerprint(
-    definingClass = { commandEventDataDecoratorsField().declaredClass!!.descriptor },
+    definingClass = { commandEventDataDecoratorsField().declaredClass.descriptor },
     returnType = { commandEventDataDecoratorsField().typeSign },
     parameters = { emptyList() },
     filters = listOf(fieldAccess(opcode = Opcode.IGET_OBJECT, reference = { commandEventDataDecoratorsField() }))
@@ -255,7 +245,7 @@ internal val listItemDataField = findFieldDirect {
 
 @get:TargetApp("youtube")
 internal val listItemDecoratorDataField = findFieldDirect {
-    val dataType = listItemDataField().declaredClass!!
+    val dataType = listItemDataField().declaredClass
     CommandEventDataDecoratorFingerprint.instructionMatches.last().instruction.methodRef!!.declaredClass!!.fields
         .single { it.type == dataType }
 }
@@ -304,7 +294,6 @@ internal object StickyHeadersFingerprint : Fingerprint(
  */
 @TargetApp("youtube")
 // NexAlloy: Older versions need instruction ordering to distinguish restoring from hiding.
-@StrictQuery
 internal object StickyHeaderRestoreItemFingerprint : Fingerprint(
     classFingerprint = StickyHeadersFingerprint,
     returnType = "V",
@@ -419,30 +408,20 @@ val stickyHeaderPositionField = findFieldDirect {
     stickyHeaderEntryCompareFingerprint(entryType).match().instructionMatches.first().instruction.fieldRef!!
 }
 
-@get:TargetApp("youtube")
-val stickyHeaderSavedPositionField = findFieldDirect {
+// The view-type argument and the container receiver are captured by the posted Runnable.
+// R8 may erase the owner to Object and cast it before the container read.
+private fun stickyHeaderCapture(useIndex: Int) = findFieldDirect {
     val match = stickyCreateMatch()
-    match.method.instructions.take(match.instructionMatches[2].index).last {
-        it.opcode == Opcode.IGET.ordinal && it.fieldRef!!.typeSign == "I" &&
-            it.fieldRef!!.declaredClass!!.descriptor == match.method.declaredClass!!.descriptor
-    }.fieldRef!!
+    val use = match.instructionMatches[useIndex].instruction
+    match.method.registerFlow.sourceAt(use, use.register(1))?.fieldRef!!
 }
 
 @get:TargetApp("youtube")
-val stickyHeaderOwnerField = findFieldDirect {
-    val method = StickyHeaderCreateFingerprint()
-    val ownerType = StickyHeadersFingerprint().declaredClass!!.descriptor
-    method.declaredClass!!.fields.singleOrNull { it.typeSign == ownerType } ?: run {
-        // R8 merged lambdas store the captured owner as Object before casting it.
-        val instructions = method.instructions
-        val cast = instructions.indexOfFirst {
-            it.opcode == Opcode.CHECK_CAST.ordinal && it.classRef!!.descriptor == ownerType
-        }
-        instructions[cast - 1].fieldRef!!
-    }
-}
+val stickyHeaderSavedPositionField = stickyHeaderCapture(2)
 
-@StrictQuery
+@get:TargetApp("youtube")
+val stickyHeaderOwnerField = stickyHeaderCapture(1)
+
 internal object ElementItemConstructorFingerprint : Fingerprint(
     accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.CONSTRUCTOR),
     returnType = "V",
@@ -473,12 +452,12 @@ internal object ReorderedListSectionFingerprint : Fingerprint(
     parameters = listOf(),
     filters = listOf(
         // The lists of the section, copied to know if the order changed.
+        // Newer app versions first check if the order is already right, before the copy.
         fieldAccess(opcode = Opcode.IGET_OBJECT, type = "Ljava/util/List;"),
         methodCall(
             definingClass = "Ljava/util/ArrayList;",
             name = "<init>",
-            parameters = listOf("Ljava/util/Collection;"),
-            location = MatchAfterWithin(3)
+            parameters = listOf("Ljava/util/Collection;")
         ),
         methodCall(definingClass = "Ljava/util/List;", name = "indexOf"),
         methodCall(definingClass = "Ljava/util/Collections;", name = "swap", location = MatchAfterWithin(3)),
@@ -520,7 +499,7 @@ internal val reorderedSectionListField = findFieldDirect {
 @get:RequireAppVersion(minVersion = "21.06.000")
 @get:AllowAbstract
 internal val reorderedListItemCountMethod = findMethodDirect {
-    val type = reorderedSectionListsField().declaredClass!!.descriptor
+    val type = reorderedSectionListsField().declaredClass.descriptor
     val count = Fingerprint(
         definingClass = type, name = "isEmpty", returnType = "Z", parameters = listOf(),
         filters = listOf(methodCall(opcode = Opcode.INVOKE_VIRTUAL, definingClass = "this", returnType = "I", parameters = listOf()))
@@ -532,4 +511,36 @@ internal val reorderedListItemCountMethod = findMethodDirect {
         returnType = "I",
         parameters = listOf()
     )()
+}
+
+/**
+ * Lays out an element of a list on the main thread, such as the elements a list shows first.
+ * The decorator of the command event data is in a holder, which lets go of the decorator
+ * when the view of the element is recycled.
+ */
+@TargetApp("youtube")
+internal object ElementPresenterDecoratorFingerprint : Fingerprint(
+    accessFlags = listOf(AccessFlags.PRIVATE, AccessFlags.FINAL),
+    returnType = "L",
+    filters = listOf(
+        string("sectionListController"),
+        methodCall(
+            opcode = Opcode.INVOKE_STATIC,
+            definingClass = { CommandEventDataDecoratorFingerprint().declaredClass!!.descriptor },
+            parameters = listOf("Ljava/lang/Object;", "L", "Ljava/util/Map;"),
+            returnType = "L"
+        ),
+        methodCall(
+            opcode = Opcode.INVOKE_DIRECT,
+            name = "<init>",
+            parameters = listOf("L"),
+            returnType = "V",
+            location = MatchAfterWithin(1)
+        )
+    )
+)
+
+@get:TargetApp("youtube")
+internal val listItemDecoratorHolderField = findFieldDirect {
+    ElementPresenterDecoratorFingerprint.instructionMatches.last().instruction.methodRef!!.declaredClass!!.fields.single()
 }

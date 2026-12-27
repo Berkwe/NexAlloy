@@ -36,7 +36,7 @@ val seekbarThumbnailPreviewPatch = patch(
     dependsOn(VersionCheck, chaptersHookPatch, PlayerTypeHook, VideoInformationPatch)
 
     PreferenceScreen.SEEKBAR.addPreferences(
-        SwitchPreference("morphe_seekbar_thumbnail_preview")
+        SwitchPreference("morphe_seekbar_thumbnail_preview", summary = true)
     )
 
     val updatePoint = ::updateSeekbarPointMethod.method
@@ -94,7 +94,7 @@ val seekbarThumbnailPreviewPatch = patch(
     // The full screen seek preview fits in the player, also when the video is zoomed to fill the screen.
     // Scale it to the video when it is shown.
     val bigBoardImage = ::bigBoardImageField.field
-    SeekbarBigBoardsScrubFingerprint.hookMethod(scopedHook(::bigBoardVisibilityMethod.method) {
+    ::bigBoardScrubMethod.hookMethod(scopedHook(::bigBoardVisibilityMethod.method) {
         after {
             if (!it.hasThrowable() && outerParam.args[0] == 1 && it.args[1] == true) {
                 SeekbarThumbnailPreviewPatch.setBigBoardScale(bigBoardImage.get(outerParam.thisObject) as? ImageView)

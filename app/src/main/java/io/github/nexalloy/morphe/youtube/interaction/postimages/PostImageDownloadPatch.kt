@@ -1,6 +1,7 @@
 /*
  * Copyright 2026 Morphe.
  * https://github.com/MorpheApp/morphe-patches/pull/3966
+ * https://github.com/MorpheApp/morphe-patches/pull/6375
  *
  * See the included NOTICE file for GPLv3 Section 7 terms that apply to this code.
  */
@@ -8,14 +9,15 @@
 package io.github.nexalloy.morphe.youtube.interaction.postimages
 
 import android.view.MotionEvent
+import android.view.ViewGroup
 import app.morphe.extension.youtube.patches.PostImageDownloadPatch
-import com.facebook.litho.ComponentHost
 import io.github.nexalloy.morphe.setExtensionIsPatchIncluded
 import io.github.nexalloy.morphe.shared.misc.proto.hookElement
 import io.github.nexalloy.morphe.shared.misc.settings.preference.SwitchPreference
-import io.github.nexalloy.morphe.youtube.interaction.copytext.ComponentHostDispatchTouchEventFingerprint
+import io.github.nexalloy.morphe.youtube.interaction.feedactions.FeedComponentHostTouchFingerprint
 import io.github.nexalloy.morphe.youtube.layout.flyout.flyoutPatch
 import io.github.nexalloy.morphe.youtube.misc.feedcards.feedVideoCardsHookPatch
+import io.github.nexalloy.morphe.youtube.misc.litho.rendernext.hookRenderNextTouch
 import io.github.nexalloy.morphe.youtube.misc.proto.elementProtoParserHookPatch
 import io.github.nexalloy.morphe.youtube.misc.settings.PreferenceScreen
 import io.github.nexalloy.patch
@@ -41,14 +43,17 @@ val postImageDownloadPatch = patch(
 
     // The download button is drawn on the overlay of the root host of the post,
     // so the touches of the root host decide if it was tapped.
-    ComponentHostDispatchTouchEventFingerprint.hookMethod {
+    FeedComponentHostTouchFingerprint.hookMethod {
         before {
             if (PostImageDownloadPatch.onComponentHostTouch(
-                    it.thisObject as ComponentHost, it.args[0] as MotionEvent
+                    it.thisObject as ViewGroup, it.args[0] as MotionEvent
                 )
             ) {
                 it.result = true
             }
         }
     }
+
+    // RenderNext draws posts too, with a root view for each post.
+    hookRenderNextTouch(PostImageDownloadPatch::onComponentHostTouch)
 }

@@ -1,3 +1,13 @@
+/*
+ * Copyright 2026 Morphe.
+ * https://github.com/MorpheApp/morphe-patches
+ *
+ * Original hard forked code:
+ * https://github.com/ReVanced/revanced-patches/commit/724e6d61b2ecd868c1a9a37d465a688e83a74799
+ *
+ * See the included NOTICE file for GPLv3 Section 7 terms that apply to Morphe contributions.
+ */
+
 package io.github.nexalloy.morphe.youtube.video.quality
 
 import io.github.nexalloy.AllowAbstract
@@ -8,7 +18,6 @@ import io.github.nexalloy.morphe.InstructionLocation.MatchAfterImmediately
 import io.github.nexalloy.morphe.InstructionLocation.MatchAfterWithin
 import io.github.nexalloy.morphe.Opcode
 import io.github.nexalloy.morphe.ResourceType
-import io.github.nexalloy.morphe.StrictQuery
 import io.github.nexalloy.morphe.accessFlags
 import io.github.nexalloy.morphe.checkCast
 import io.github.nexalloy.morphe.fieldAccess
@@ -26,6 +35,7 @@ import io.github.nexalloy.morphe.resourceLiteral
 import io.github.nexalloy.morphe.resourceMappings
 import io.github.nexalloy.morphe.returns
 import io.github.nexalloy.morphe.shared.FormatStreamModelToStringFingerprint
+import io.github.nexalloy.morphe.shared.misc.videoquality.VideoQualityPickerCommandFingerprint
 import io.github.nexalloy.morphe.string
 import io.github.nexalloy.morphe.youtube.shared.PlaybackStartDescriptorToStringFingerprint
 import io.github.nexalloy.morphe.youtube.shared.VideoQualityClass
@@ -33,6 +43,7 @@ import io.github.nexalloy.morphe.youtube.video.information.VideoQualitySetterFin
 import io.github.nexalloy.morphe.youtube.video.information.setQualityFieldReference
 import io.github.nexalloy.morphe.youtube.video.videoid.ForegroundVideoIdFingerprint
 import org.luckypray.dexkit.DexKitBridge
+import org.luckypray.dexkit.result.MethodData
 
 internal const val CLIENT_ABR_STATE_CLASS =
     "Lcom/google/android/apps/youtube/proto/ClientAbrStateOuterClass\$ClientAbrState;"
@@ -119,18 +130,8 @@ internal object PlaybackStartParametersInitFingerprint : Fingerprint(
     )
 )
 
-private object VideoQualityItemOnClickParentFingerprint : Fingerprint(
-    returnType = "V",
-    filters = listOf(
-        string("VIDEO_QUALITIES_MENU_BOTTOM_SHEET_FRAGMENT")
-    )
-)
-
-/**
- * Resolves to class found in [VideoQualityItemOnClickFingerprint].
- */
 internal object VideoQualityItemOnClickFingerprint : Fingerprint(
-    classFingerprint = VideoQualityItemOnClickParentFingerprint,
+    classFingerprint = VideoQualityPickerCommandFingerprint,
     name = "onItemClick",
     returnType = "V",
     parameters = listOf(
@@ -239,7 +240,6 @@ internal object QualityListMenuViewFingerprint : Fingerprint(
 )
 
 /** Creates the quality list's renderer for the style supplied by the server. */
-@StrictQuery
 internal object QualityListStyleFingerprint : Fingerprint(
     accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.FINAL),
     returnType = "V",
@@ -364,7 +364,6 @@ internal object QualityFormatsFeatureFlagFingerprint : Fingerprint(
  * if the parameter is true.
  */
 @RequireAppVersion("21.17.000")
-@StrictQuery
 internal object PlaybackControllerSetVideoFormatsFingerprint : Fingerprint(
     accessFlags = listOf(AccessFlags.FINAL),
     returnType = "Z",
@@ -499,7 +498,6 @@ internal object SampleHolderDiscardBufferBeforeSegmentLegacyFingerprint : Finger
  * with the parameters: time, playback time and size of the media kept before the playback time.
  */
 @RequireAppVersion("21.43.000")
-@StrictQuery
 internal object SampleHolderDiscardBufferBeforeSegmentFingerprint : Fingerprint(
     returnType = "V",
     parameters = listOf("J", "J", "J"),
@@ -533,21 +531,35 @@ internal object MediaSegmentHolderSetFirstSegmentEndTimeFingerprint : Fingerprin
  * The method of the media source that clears the media buffered before the playback time,
  * called by the player while the video is loaded.
  */
-@RequireAppVersion("21.17.000", "21.46.000")
-internal object MediaPushMediaSourceDiscardBufferFingerprint : Fingerprint(
-    definingClass = "Lcom/google/android/libraries/youtube/media/player/exo2/platypus/mediapush/MediaPushMediaSource;",
-    returnType = "V",
-    parameters = listOf("J"),
-    filters = listOf(
-        fieldAccess(
-            opcode = Opcode.SGET_WIDE,
-            definingClass = "Lcom/google/android/libraries/youtube/media/player/exo2/platypus/live/LiveTimeline;"
-        ),
-        fieldAccess(opcode = Opcode.IGET_OBJECT, definingClass = "this", type = BUFFER_MANAGER_CLASS),
-        methodCall(smali = "Ljava/lang/Math;->max(JJ)J")
+private fun mediaPushMediaSourceDiscardBufferFingerprint(bufferManagerClass: DexKitBridge.() -> String) =
+    Fingerprint(
+        returnType = "V",
+        // The playback time, and in 21.50+ another parameter before it.
+        filters = listOf(
+            fieldAccess(opcode = Opcode.SGET_WIDE, type = "J"),
+            // 21.50+ also reads the buffer manager before, for other checks.
+            fieldAccess(opcode = Opcode.IGET_OBJECT, definingClass = "this", type = bufferManagerClass),
+            methodCall(smali = "Ljava/lang/Math;->max(JJ)J", location = MatchAfterWithin(8))
+        )
     )
-)
 
+@get:RequireAppVersion("21.17.000", "21.46.000")
+internal val MediaPushMediaSourceDiscardBufferFingerprint =
+    mediaPushMediaSourceDiscardBufferFingerprint { BUFFER_MANAGER_CLASS }
+
+@get:RequireAppVersion("21.46.000")
+internal val ObfuscatedSourceDiscardFingerprint =
+    mediaPushMediaSourceDiscardBufferFingerprint { obfuscatedMediaGetMethod().declaredClass!!.descriptor }
+
+@get:RequireAppVersion("21.17.000", "21.46.000")
+internal val mediaSourceBufferManagerField = findFieldDirect {
+    MediaPushMediaSourceDiscardBufferFingerprint.instructionMatches[1].instruction.fieldRef!!
+}
+
+@get:RequireAppVersion("21.46.000")
+internal val obfuscatedSourceManagerField = findFieldDirect {
+    ObfuscatedSourceDiscardFingerprint.instructionMatches[1].instruction.fieldRef!!
+}
 
 internal object PlaybackStartInitialResolutionFingerprint : Fingerprint(
     returnType = "Ljava/lang/Integer;",
@@ -641,21 +653,6 @@ internal val playbackBufferManagerField = findFieldDirect {
 @get:RequireAppVersion("21.17.000", "21.46.000")
 internal val firstSegmentEndTimeField = findFieldDirect {
     MediaSegmentHolderSetFirstSegmentEndTimeFingerprint.instructionMatches.last().instruction.fieldRef!!
-}
-
-@get:RequireAppVersion("21.17.000", "21.46.000")
-internal val mediaSourceBufferManagerField = findFieldDirect {
-    MediaPushMediaSourceDiscardBufferFingerprint.instructionMatches[1].instruction.fieldRef!!
-}
-
-@get:RequireAppVersion("21.17.000", "21.46.000")
-internal val mediaSourcePrepareDiscardMethod = findMethodDirect {
-    val match = MediaPushMediaSourceDiscardBufferFingerprint.match()
-    match.method.instructions.take(match.instructionMatches[1].index).last {
-        it.methodRef?.declaredClass == match.method.declaredClass &&
-            it.methodRef?.paramTypes?.map { p -> p.descriptor } == listOf("J") &&
-            it.methodRef?.returnType?.descriptor == "V"
-    }.methodRef!!
 }
 
 internal fun getVideoQualitySettingChangedEventFingerprint(
@@ -805,6 +802,60 @@ internal val playingVideoCpnField = findFieldDirect {
         filters = listOf(
             fieldAccess(opcode = Opcode.IGET_OBJECT, definingClass = method.paramTypes.first().descriptor, type = "Ljava/lang/String;"),
             fieldAccess(opcode = Opcode.IPUT_OBJECT, definingClass = "this", type = "Ljava/lang/String;", location = MatchAfterImmediately())
+        )
+    ).instructionMatches.last().instruction.fieldRef!!
+}
+
+@RequireAppVersion(minVersion = "21.46.000")
+internal object ObfuscatedMediaDiscardFingerprint : Fingerprint(
+    filters = listOf(
+        string("discardBufferAfterCurrentSegment with disposed BufferManager"),
+        // Returns the buffered media of a track.
+        methodCall(
+            returnType = "L",
+            parameters = listOf("L"),
+            location = MatchAfterWithin(10)
+        ),
+        opcode(Opcode.MOVE_RESULT_OBJECT, location = MatchAfterImmediately()),
+        methodCall(
+            returnType = "V",
+            parameters = listOf("J"),
+            location = MatchAfterImmediately()
+        )
+    )
+)
+@get:RequireAppVersion(minVersion = "21.46.000")
+val obfuscatedMediaGetMethod = findMethodDirect {
+    ObfuscatedMediaDiscardFingerprint.instructionMatches[1].instruction.methodRef!!
+}
+@get:RequireAppVersion(minVersion = "21.46.000")
+val obfuscatedMediaDiscardAfterMethod = findMethodDirect {
+    ObfuscatedMediaDiscardFingerprint.instructionMatches.last().instruction.methodRef!!
+}
+context(bridge: DexKitBridge)
+private fun clearBufferFingerprint() = Fingerprint(
+    returnType = "V",
+    filters = listOf(
+        methodCall(definingClass = "this", returnType = "V", parameters = listOf()),
+        fieldAccess(opcode = Opcode.IGET_OBJECT, definingClass = "this", type = obfuscatedMediaGetMethod(bridge).declaredClass!!.descriptor),
+        string("setStartTimeUs with disposed BufferManager")
+    )
+)
+@get:RequireAppVersion(minVersion = "21.46.000")
+val obfuscatedClearBufferMethod = findMethodDirect { clearBufferFingerprint()() }
+@get:RequireAppVersion(minVersion = "21.46.000")
+val obfuscatedStopRequestsMethod = findMethodDirect { clearBufferFingerprint().instructionMatches[0].instruction.methodRef!! }
+@get:RequireAppVersion(minVersion = "21.46.000")
+val obfuscatedBufferManagerField = findFieldDirect { clearBufferFingerprint().instructionMatches[1].instruction.fieldRef!! }
+@get:RequireAppVersion(minVersion = "21.46.000")
+val obfuscatedFirstSegmentEndTimeField = findFieldDirect {
+    Fingerprint(
+        definingClass = obfuscatedMediaDiscardAfterMethod().declaredClass!!.descriptor,
+        returnType = "V", parameters = listOf(),
+        filters = listOf(
+            methodCall(smali = "Ljava/util/List;->isEmpty()Z"),
+            methodCall(returnType = "J", parameters = listOf()),
+            fieldAccess(opcode = Opcode.IPUT_WIDE, definingClass = "this", type = "J")
         )
     ).instructionMatches.last().instruction.fieldRef!!
 }
